@@ -1454,6 +1454,74 @@ impl SpatialAudioEngine {
     }
 }
 
+impl SpatialAudioEngine {
+    /// Give a scene output a MEASURED directivity balloon (#148), or `None` to go back to the
+    /// analytic pattern (the legacy cardioid family of [`set_scene_output_directivity`]).
+    ///
+    /// The balloon (`quasar_core::balloon::Balloon`, tabulated per band on an azimuth / elevation
+    /// grid, bilinear interpolation, normalised to its on-axis response) REPLACES the analytic
+    /// pattern for this emitter everywhere the engine evaluates one: the direct path, every early
+    /// reflection (toward its own departure direction) and the reverb send (the table's diffuse
+    /// mean-square). Like every pattern it needs an orientation, set with
+    /// [`set_scene_output_directivity`] (its `directivity` argument is ignored while a balloon is
+    /// set); rotating the emitter rotates the balloon. Without a balloon nothing changes.
+    ///
+    /// Equivalent to `set_scene_output_pattern(id, balloon.map(EmitterPattern::Balloon))`.
+    /// Compute-side only: takes effect at the next [`update_scene_spatial`].
+    ///
+    /// # Panics
+    ///
+    /// Panics if `id` does not refer to a registered scene output.
+    pub fn set_scene_output_balloon(&mut self, id: SceneOutputId, balloon: Option<Arc<quasar_core::balloon::Balloon>>) {
+        self.set_scene_output_pattern(id, balloon.map(EmitterPattern::Balloon));
+    }
+}
+
+/// Which panner places the sources of a listener on its speakers (#87).
+#[derive(Clone, Debug, PartialEq, Default)]
+pub enum PannerKind {
+    /// Constant-power VBAP on the layout's speaker DIRECTIONS (the default and the historic
+    /// behaviour).
+    #[default]
+    Vbap,
+    /// Distance-based amplitude panning for irregular arrays and sources inside the array
+    /// (`quasar_dsp::dbap`).
+    Dbap(quasar_dsp::dbap::DbapConfig),
+}
+
+impl SpatialAudioEngine {
+    /// Choose the panner of a listener (#87): [`PannerKind::Vbap`] (default, bit-identical to an
+    /// engine without this call) or [`PannerKind::Dbap`], which uses the layout's speaker
+    /// POSITIONS (custom layouts: real coordinates in the listener frame) with the given
+    /// rolloff, blur, weights and listener offset. LFE slots never receive panned signal in
+    /// either mode. DBAP drives the direct path and the early reflections; the late reverb, the
+    /// LFE send and HRTF listeners are unaffected (an HRTF listener has no speakers: error).
+    ///
+    /// Invalid configurations (weights of the wrong length, out-of-range numbers, no usable
+    /// speaker) return an error and change nothing. Sent through the lock-free command queue;
+    /// the per-block gain ramp makes a switch click-free.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `id` does not refer to a registered listener.
+    pub fn set_listener_panner(&mut self, id: ListenerId, kind: PannerKind) -> Result<(), quasar_dsp::dbap::DbapError> {
+        use quasar_dsp::master_decoder::{layout_lfe, layout_positions};
+        let idx = self.listener_index(id);
+        let dbap = match kind {
+            PannerKind::Vbap => None,
+            PannerKind::Dbap(cfg) => {
+                if self.listeners[idx].physical_layout == PhysicalOutputLayout::Hrtf {
+                    return Err(quasar_dsp::dbap::DbapError::BadParameter("an HRTF listener has no speakers"));
+                }
+                let layout = render::physical_to_speaker_layout(&self.listeners[idx].physical_layout);
+                Some(Box::new(quasar_dsp::dbap::DbapPanner::new(&layout_positions(&layout), layout_lfe(&layout), &cfg)?))
+            }
+        };
+        self.send(Command::SetPanner { listener: idx, dbap });
+        Ok(())
+    }
+}
+
 /// Patch-bay entry of a pull (API surface is dB; DSP is linear).
 fn patch_entry(pull: &ChannelPull) -> PatchEntry {
     PatchEntry {

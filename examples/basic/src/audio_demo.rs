@@ -340,8 +340,8 @@ pub fn physical_layout_for(out_ch: usize) -> PhysicalOutputLayout {
 }
 
 /// The 8-channel test WAV (about 9 MB), embedded so the binary needs no assets folder.
-const EMBEDDED_WAV: &'static [u8] = include_bytes!("../assets/8_Channel_ID.wav");
-const WAV_LABEL: &str = "embedded:8_Channel_ID.wav";
+const EMBEDDED_WAV: &'static [u8] = include_bytes!("../assets/holiday.wav");
+const WAV_LABEL: &str = "embedded:holiday.wav";
 
 /// Thin wrapper around `BufferedStream` for the audio callback. All disk I/O happens on a
 /// background thread; the callback never blocks.

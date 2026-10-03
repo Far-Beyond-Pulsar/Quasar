@@ -1,4 +1,5 @@
 pub mod audio_buffer;
+pub mod dbap;
 pub mod bass_management;
 pub mod channel_matrix;
 pub mod channel_order;
@@ -19,6 +20,7 @@ pub mod speaker_calibration;
 pub mod vbap;
 
 pub use audio_buffer::*;
+pub use dbap::*;
 pub use bass_management::*;
 pub use channel_matrix::*;
 pub use channel_order::*;

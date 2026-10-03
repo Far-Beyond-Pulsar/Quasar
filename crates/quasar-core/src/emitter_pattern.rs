@@ -27,6 +27,7 @@
 //! The horn, cone and first-order patterns are engineering approximations (smooth, monotone,
 //! documented numbers), not measurements; measured balloons are a separate feature (#148).
 
+use crate::balloon::Balloon;
 use crate::bands::Band8;
 use crate::source_directivity::{
     diffuse_field_power as cardioid_diffuse_power, pattern_band_gains, BAND_EXPONENTS,
@@ -53,6 +54,10 @@ pub enum EmitterPattern {
     /// coverage angles at and above ~1 kHz; `rear_db` (`<= 0`) is the floor of the pattern;
     /// `up` fixes which way "vertical" is (any non-parallel vector, usually +Y).
     Horn { h_deg: f32, v_deg: f32, rear_db: f32, up: [f32; 3] },
+    /// Measured per-band balloon (#148, see [`crate::balloon`]): replaces the analytic patterns
+    /// for this emitter on the direct path, the reflection taps and the diffuse send. The
+    /// balloon's own `up` is the roll reference.
+    Balloon(std::sync::Arc<Balloon>),
 }
 
 /// Coverage multiplier per octave band (62.5 Hz .. 8 kHz) of the horn: wider at low frequencies.
@@ -109,6 +114,7 @@ impl EmitterPattern {
                 };
                 Band8::splat(db_to_gain(db))
             }
+            EmitterPattern::Balloon(b) => b.band_gains(f, up_override, d),
             EmitterPattern::Horn { h_deg, v_deg, rear_db, up } => {
                 let up = up_override.unwrap_or(*up);
                 let Some((r, u)) = horn_frame(f, up) else {
@@ -141,6 +147,7 @@ impl EmitterPattern {
         match self {
             _ if self.is_omni() => Band8::splat(1.0),
             EmitterPattern::CardioidFamily { directivity } => cardioid_diffuse_power(*directivity),
+            EmitterPattern::Balloon(b) => b.diffuse_field_power(),
             _ => {
                 // Equal-area Fibonacci sphere around a fixed frame (forward +Z, up +Y); the mean
                 // square does not depend on the frame.

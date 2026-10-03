@@ -132,6 +132,24 @@ enum Kind {
     },
 }
 
+/// A speaker panner driven by a listener-space direction: implemented by [`VbapPanner`] and
+/// [`crate::dbap::DbapPanner`], so the direct path and the reflection decoder can use either.
+pub trait SpeakerPanner {
+    /// Number of output slots.
+    fn num_outputs(&self) -> usize;
+    /// Fill `out` with per-speaker gains for a source at (`az`, `el`) radians (zero-allocation).
+    fn gains(&self, az: f32, el: f32, out: &mut [f32]);
+}
+
+impl SpeakerPanner for VbapPanner {
+    fn num_outputs(&self) -> usize {
+        VbapPanner::num_outputs(self)
+    }
+    fn gains(&self, az: f32, el: f32, out: &mut [f32]) {
+        VbapPanner::gains(self, az, el, out)
+    }
+}
+
 /// Constant-power VBAP panner for a fixed speaker layout.
 #[derive(Clone, Debug)]
 pub struct VbapPanner {

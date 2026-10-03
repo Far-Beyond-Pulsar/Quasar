@@ -34,7 +34,6 @@ use crate::audio_buffer::{AudioBuffer, DEFAULT_BLOCK_SIZE, MAX_AUDIO_CHANNELS};
 use crate::binaural::{BinauralConfig, BinauralRenderer, ParametricBinauralRenderer};
 use crate::crossfader::MAX_CROSSFADE_REFLECTIONS;
 use crate::early_reflections::{EarlyReflectionDelayNode, MAX_TAP_SLEW};
-use crate::vbap::VbapPanner;
 use quasar_core::bands::FREQ_BAND_COUNT;
 
 /// Simultaneously active (rendering or fading) taps per decoder. Two full
@@ -166,7 +165,19 @@ impl ReflectionDecoder {
         &mut self,
         line: &EarlyReflectionDelayNode,
         targets: &[TapTarget],
-        panner: Option<&VbapPanner>,
+        panner: Option<&crate::vbap::VbapPanner>,
+        out: &mut AudioBuffer,
+        block: usize,
+    ) {
+        self.render_add_with(line, targets, panner, out, block);
+    }
+
+    /// [`render_add`](Self::render_add) for any [`crate::vbap::SpeakerPanner`] (VBAP or DBAP).
+    pub fn render_add_with<P: crate::vbap::SpeakerPanner + ?Sized>(
+        &mut self,
+        line: &EarlyReflectionDelayNode,
+        targets: &[TapTarget],
+        panner: Option<&P>,
         out: &mut AudioBuffer,
         block: usize,
     ) {

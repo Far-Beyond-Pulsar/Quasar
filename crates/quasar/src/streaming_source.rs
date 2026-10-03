@@ -648,7 +648,7 @@ mod tests {
 
     #[test]
     fn reads_full_stream() {
-        let path = std::env::temp_dir().join("quasar_test_stream_full.wav");
+        let path = unique_wav_path("stream_full");
         let p = path.to_str().unwrap().to_string();
         let samples: Vec<i16> = (0..100).collect();
         write_test_wav(&p, &samples, 1, 44100);
@@ -671,7 +671,7 @@ mod tests {
 
     #[test]
     fn from_bytes_matches_the_path_reader() {
-        let path = std::env::temp_dir().join("quasar_test_stream_bytes.wav");
+        let path = unique_wav_path("stream_bytes");
         let p = path.to_str().unwrap().to_string();
         let samples: Vec<i16> = (0..200).map(|i| (i * 37 % 1000) as i16).collect();
         write_test_wav(&p, &samples, 2, 44100);
@@ -691,7 +691,7 @@ mod tests {
 
     #[test]
     fn seek_and_loop() {
-        let path = std::env::temp_dir().join("quasar_test_stream_seek.wav");
+        let path = unique_wav_path("stream_seek");
         let p = path.to_str().unwrap().to_string();
         let samples: Vec<i16> = (0..100).collect();
         write_test_wav(&p, &samples, 1, 48000);
@@ -708,7 +708,7 @@ mod tests {
 
     #[test]
     fn threaded_buffered_read() {
-        let path = std::env::temp_dir().join("quasar_test_buffered.wav");
+        let path = unique_wav_path("buffered");
         let p = path.to_str().unwrap().to_string();
         let samples: Vec<i16> = (0..500).map(|i| i as i16).collect();
         write_test_wav(&p, &samples, 1, 48000);
@@ -733,7 +733,7 @@ mod tests {
         // `Once` means "never cache" — the source still loops (behavior is
         // not tied to the policy), but every pass is re-read from disk and
         // memory never grows to hold the whole file.
-        let path = std::env::temp_dir().join("quasar_test_once.wav");
+        let path = unique_wav_path("once");
         let p = path.to_str().unwrap().to_string();
         let samples: Vec<i16> = (0..50).collect();
         write_test_wav(&p, &samples, 1, 48000);
@@ -762,53 +762,72 @@ mod tests {
         let _ = std::fs::remove_file(&path);
     }
 
+    /// A temp path that is unique per call (process id + counter): tests run in parallel and a
+    /// shared file name made them overwrite each other's WAV.
+    fn unique_wav_path(tag: &str) -> std::path::PathBuf {
+        static COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+        std::env::temp_dir().join(format!("quasar_test_{tag}_{}_{n}.wav", std::process::id()))
+    }
+
+    /// Poll `cond` every millisecond until it holds; panics after `secs` seconds (a generous
+    /// bound: the condition, not the clock, decides the outcome).
+    fn wait_until(secs: u64, what: &str, mut cond: impl FnMut() -> bool) {
+        let t0 = Instant::now();
+        while !cond() {
+            assert!(t0.elapsed() < std::time::Duration::from_secs(secs), "timed out waiting for {what}");
+            thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+
     #[test]
     fn common_policy_caches_and_survives_many_loops() {
-        // Regression test: an explicitly-declared Common source must be
-        // cached in memory and keep producing correct audio across many
-        // wraps, using `sample_at` random access exactly like the demo's
-        // resampler does.
-        let path = std::env::temp_dir().join("quasar_test_common_loops.wav");
-        let p = path.to_str().unwrap().to_string();
-        let samples: Vec<i16> = (0..200).collect();
-        write_test_wav(&p, &samples, 1, 48000);
-        let source: Box<dyn StreamingSource> = Box::new(PolicyOverride::new(
-            WaveFileStream::open(&path).unwrap(),
-            StreamingPolicy::Common,
-        ));
+        // Regression test: an explicitly-declared Common source must be cached in memory and keep
+        // producing correct audio across many wraps, using `sample_at` random access exactly like
+        // the demo's resampler does.
+        //
+        // Deterministic by construction (#155): a unique file per call, and every wait is on a
+        // condition (frames written, source cached) with a generous timeout instead of a fixed
+        // sleep. The old version slept 50 ms and asserted `is_cached()` right after a loop that
+        // never waits, so it only passed when the I/O thread happened to win the race.
+        const LOOP: u64 = 200;
+        let path = unique_wav_path("common_loops");
+        let samples: Vec<i16> = (0..LOOP as i16).collect();
+        write_test_wav(path.to_str().unwrap(), &samples, 1, 48000);
+        let source: Box<dyn StreamingSource> =
+            Box::new(PolicyOverride::new(WaveFileStream::open(&path).unwrap(), StreamingPolicy::Common));
         let mut buf = BufferedStream::new(source);
-        thread::sleep(std::time::Duration::from_millis(50));
+        wait_until(10, "the first pass to be written", || buf.written_frames() >= LOOP);
 
-        // Walk cumulative frames across 5 full loops (1000 frames), using
-        // sample_at + advance_read exactly like the audio callback.  The
-        // reader advancing is what lets the writer discover EOF and cache.
-        let mut silent_after_first_loop = 0;
-        for step in 0..1000u64 {
-            let mut spins = 0;
-            let val = loop {
-                let v = buf.sample_at(step, 0);
-                if v != 0.0 || step % 200 == 0 {
-                    break v;
+        // Walk cumulative frames across 5 loops with sample_at + advance_read (the audio callback's
+        // pattern). `sample_at` may return 0 for one read while the writer swaps in the cached
+        // buffer, so an unexpected value is re-read (bounded) instead of timed with sleeps.
+        let expected = |frame: u64| (frame % LOOP) as f32 / i16::MAX as f32;
+        let read_exact = |buf: &BufferedStream, frame: u64| {
+            let want = expected(frame);
+            let t0 = Instant::now();
+            loop {
+                let v = buf.sample_at(frame, 0);
+                if v == want {
+                    return;
                 }
-                spins += 1;
-                if spins > 200 {
-                    break v; // give up waiting, record whatever we got
-                }
-                thread::sleep(std::time::Duration::from_millis(2));
-            };
-            if step >= 200 && val == 0.0 && step % 200 != 0 {
-                silent_after_first_loop += 1;
+                assert!(t0.elapsed() < std::time::Duration::from_secs(10), "frame {frame}: got {v}, expected {want}");
+                thread::sleep(std::time::Duration::from_millis(1));
             }
+        };
+        for frame in 0..5 * LOOP {
+            read_exact(&buf, frame);
             buf.advance_read(1);
         }
-        assert!(
-            buf.is_cached(),
-            "Common sources must be cached in memory after the first full pass"
-        );
-        assert!(
-            silent_after_first_loop < 50,
-            "too many silent samples after first loop: {silent_after_first_loop}/800"
-        );
+        // The reader advancing is what lets the writer discover the end of the file and cache it.
+        wait_until(10, "the Common source to be cached", || buf.is_cached());
+        // And once cached it keeps serving correct audio over further loops.
+        for frame in 5 * LOOP..10 * LOOP {
+            read_exact(&buf, frame);
+            buf.advance_read(1);
+        }
+        assert!(buf.is_cached(), "a cached source stays cached");
+        assert_eq!(buf.read_cursor(), 10 * LOOP);
         let _ = std::fs::remove_file(&path);
     }
 
@@ -816,7 +835,7 @@ mod tests {
     fn auto_policy_promotes_to_cache() {
         // `Auto` starts streamed; after repeated wraps within the heuristic
         // window it promotes to Common and the whole file becomes resident.
-        let path = std::env::temp_dir().join("quasar_test_auto_promote.wav");
+        let path = unique_wav_path("auto_promote");
         let p = path.to_str().unwrap().to_string();
         let samples: Vec<i16> = (0..200).collect();
         write_test_wav(&p, &samples, 1, 48000);

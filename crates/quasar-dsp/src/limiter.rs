@@ -47,13 +47,18 @@
 //!   BS.1770-4 Annex 2 coefficient set (its numbers are not reproduced here); it is a filter of the
 //!   same size and type designed in this file, validated in `tests/true_peak_tests.rs` against a
 //!   brute-force 16x oversampling with a 1024-tap Kaiser-windowed sinc. It reads 6 samples of
-//!   future (the filter is centred 6 input samples back), so the audio is delayed by 6 samples more
+//!   future (the filter is centred 6 input samples back) and refines grid maxima with a parabola
+//!   (one more sample), so the audio is delayed by `TP_DELAY_SAMPLES` = 7 samples more
 //!   than the look-ahead, and the look-ahead is raised to at least `TP_MIN_LOOKAHEAD` (24) samples
 //!   so the gain has already settled over the whole kernel when a peak arrives:
 //!   [`OutputSafetyConfig::latency_samples`] / [`OutputSafety::latency_samples`] report the sum
 //!   exactly. The sample-peak mode stays the default because it has zero latency and the existing
 //!   bit-exact behaviour; recommended for deliverable-grade output: `true_peak = true`,
-//!   `lookahead_ms = 1.0`, `ceiling_db = -1.0` (about 54 samples = 1.1 ms at 48 kHz).
+//!   `lookahead_ms = 1.0`, `ceiling_db = -1.0` (about 55 samples = 1.15 ms at 48 kHz).
+//!   Accuracy (16x reference, see the tests): the grid values alone under-read a Nyquist sine by up
+//!   to 0.69 dB; with the parabolic refinement the worst under-read over a sine sweep is 0.19 dB (at
+//!   0.4 fs; below 0.02 dB up to 0.35 fs) and it never over-reads by more than 0.01 dB. To make the ceiling a guarantee the detector aims
+//!   [`TP_MARGIN`] (0.2 dB) below it, so a true-peak limiter engages 0.2 dB early.
 //! * **`dither_bits`.** `0` = off. Otherwise TPDF dither (sum of two independent uniform variables,
 //!   triangular in `-1 ..= +1` LSB, variance `LSB^2 / 6`) is added to every output sample, where
 //!   `LSB = 2^-(bits-1)` for a full scale of +-1. The stage does not quantise (the device does);
@@ -74,7 +79,14 @@ pub const MAX_LOOKAHEAD_SAMPLES: usize = 512;
 /// Taps per phase of the 4x true-peak interpolator (48 taps in total).
 pub const TP_TAPS_PER_PHASE: usize = 12;
 /// Extra delay (input samples) of the true-peak detector: the interpolator is centred this far back.
-pub const TP_DELAY_SAMPLES: usize = TP_TAPS_PER_PHASE / 2;
+pub const TP_DELAY_SAMPLES: usize = TP_TAPS_PER_PHASE / 2 + 1;
+/// Safety margin (linear, -0.2 dB) of the true-peak detector: the grid + parabola estimate can
+/// still under-read a Nyquist-region sine by up to ~0.19 dB (measured), so the limiter aims 0.2 dB
+/// below the ceiling in true-peak mode and the true peak holds the ceiling.
+const TP_MARGIN: f32 = 0.977_237_2;
+/// Per-channel detector state: the 12 history samples, the 4 values of the previous interval and the
+/// last value of the interval before it (for the peak refinement).
+const TP_STATE_LEN: usize = TP_TAPS_PER_PHASE + 5;
 /// Smallest look-ahead (samples) used in true-peak mode.
 pub const TP_MIN_LOOKAHEAD: usize = 24;
 /// Ring length of the per-channel audio delay.
@@ -287,7 +299,7 @@ impl OutputSafety {
             gap: 0.0,
             tp_on: false,
             tp_coef: true_peak_kernel(),
-            tp_hist: vec![0.0; MAX_AUDIO_CHANNELS * TP_TAPS_PER_PHASE],
+            tp_hist: vec![0.0; MAX_AUDIO_CHANNELS * TP_STATE_LEN],
             tp_delay: 0,
             dither_state: [1; MAX_AUDIO_CHANNELS],
             dither_lsb: 0.0,
@@ -394,7 +406,7 @@ impl OutputSafety {
                 }
                 buf.channel_mut(c as u16)[i] = x;
                 if self.tp_on {
-                    peak = peak.max(true_peak_step(&self.tp_coef, &mut self.tp_hist[c * TP_TAPS_PER_PHASE..(c + 1) * TP_TAPS_PER_PHASE], x));
+                    peak = peak.max(true_peak_step(&self.tp_coef, &mut self.tp_hist[c * TP_STATE_LEN..(c + 1) * TP_STATE_LEN], x));
                 } else {
                     peak = peak.max(x.abs());
                 }
@@ -412,7 +424,8 @@ impl OutputSafety {
             }
 
             // 2. Required gain -> sliding min over n+1 -> moving average (attack) -> release.
-            let g_req = if peak > ceiling { ceiling / peak } else { 1.0 };
+            let det_ceiling = if self.tp_on { ceiling * TP_MARGIN } else { ceiling };
+            let g_req = if peak > det_ceiling { det_ceiling / peak } else { 1.0 };
             let a = if n == 0 {
                 g_req
             } else {
@@ -553,19 +566,58 @@ fn true_peak_kernel() -> [[f32; TP_TAPS_PER_PHASE]; 4] {
     out
 }
 
-/// Push `x` into one channel's history (newest first) and return the largest |value| of the 4x
-/// oversampled signal in the sample interval that ends 6 samples back.
+/// Push `x` into one channel's detector state (see `TP_STATE_LEN`) and return the peak of the 4x
+/// oversampled signal in the sample interval that ended `TP_DELAY_SAMPLES` samples back.
+///
+/// The four oversampled values of an interval are the grid points `0, 1/4, 2/4, 3/4` of a sample;
+/// the true maximum usually falls between grid points (a sine at the Nyquist frequency can be
+/// under-read by up to 0.69 dB from the grid alone). So every local maximum of `|y|` on the grid
+/// is refined with the parabola through it and its two neighbours (which is why the detector
+/// waits one more sample: it needs the first value of the NEXT interval). Measured error against
+/// a 16x reference is in the tests.
 #[inline]
-fn true_peak_step(coef: &[[f32; TP_TAPS_PER_PHASE]; 4], hist: &mut [f32], x: f32) -> f32 {
+fn true_peak_step(coef: &[[f32; TP_TAPS_PER_PHASE]; 4], st: &mut [f32], x: f32) -> f32 {
+    let (hist, rest) = st.split_at_mut(TP_TAPS_PER_PHASE);
     hist.copy_within(0..TP_TAPS_PER_PHASE - 1, 1);
     hist[0] = x;
-    let mut peak = hist[TP_TAPS_PER_PHASE / 2].abs();
+    let mut new = [hist[TP_TAPS_PER_PHASE / 2], 0.0, 0.0, 0.0];
     for p in 1..4 {
         let mut acc = 0.0_f32;
         for j in 0..TP_TAPS_PER_PHASE {
             acc += coef[p][j] * hist[j];
         }
-        peak = peak.max(acc.abs());
+        new[p] = acc;
+    }
+    // Grid values around the previous interval: before, its four values, after.
+    let seq = [rest[4], rest[0], rest[1], rest[2], rest[3], new[0]];
+    let mut peak = 0.0_f32;
+    for k in 1..=4 {
+        let a0 = seq[k].abs();
+        peak = peak.max(a0);
+        let (am, ap) = (seq[k - 1].abs(), seq[k + 1].abs());
+        if a0 >= am && a0 >= ap {
+            let d = am - 2.0 * a0 + ap;
+            if d < -1e-12 {
+                let delta = 0.5 * (am - ap) / d;
+                peak = peak.max(a0 - 0.25 * (am - ap) * delta);
+            }
+        }
+    }
+    rest[4] = rest[3];
+    rest[..4].copy_from_slice(&new);
+    peak
+}
+
+/// Offline true-peak estimate of a mono signal with the limiter's own 4x kernel (the signal is
+/// treated as silent outside its ends). Allocates; for measurement and tests, not the audio thread.
+/// Plain 4x oversampling can under-read the true peak by up to 0.69 dB (a sine at the Nyquist
+/// frequency); the parabolic refinement of the grid maxima brings that down (see the tests).
+pub fn true_peak(signal: &[f32]) -> f32 {
+    let coef = true_peak_kernel();
+    let mut hist = [0.0_f32; TP_STATE_LEN];
+    let mut peak = 0.0_f32;
+    for &x in signal.iter().chain(std::iter::repeat(&0.0_f32).take(TP_TAPS_PER_PHASE + 2)) {
+        peak = peak.max(true_peak_step(&coef, &mut hist, x));
     }
     peak
 }

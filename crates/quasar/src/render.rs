@@ -22,6 +22,7 @@ use quasar_core::param_exchange::{ParameterTripleBuffer, SpatialCoefficients};
 use quasar_core::scene_output::{ListenerConfig, PhysicalOutputLayout};
 use quasar_dsp::audio_buffer::{AudioBuffer, DEFAULT_BLOCK_SIZE, MAX_AUDIO_CHANNELS};
 use quasar_dsp::bass_management::BassManager;
+use quasar_dsp::dbap::DbapPanner;
 use quasar_dsp::speaker_calibration::{CalibrationConfig, SpeakerCalibration};
 use quasar_dsp::binaural::{BinauralConfig, BinauralRenderer, ParametricBinauralRenderer};
 use quasar_dsp::biquad::BiquadFilter;
@@ -163,6 +164,8 @@ pub(crate) struct ListenerRender {
     bass: Option<Box<BassManager>>,
     /// Optional per-speaker calibration (delay, trim, EQ), after the bass management (#84).
     calib: Option<Box<SpeakerCalibration>>,
+    /// Optional DBAP panner replacing the VBAP panner for the direct path and the reflections (#87).
+    dbap: Option<Box<DbapPanner>>,
 }
 
 impl ListenerRender {
@@ -220,6 +223,7 @@ impl ListenerRender {
             conv: OutputConv::empty(),
             bass: None,
             calib: None,
+            dbap: None,
         })
     }
 }
@@ -452,7 +456,7 @@ impl SceneRenderState {
             out.clear();
             let n_speakers = out.channels() as usize;
             let n_o = n_out.min(lis.pairs.len());
-            let ListenerRender { panner, pairs, rev_bus, rev_out, rev_slots, rev_gain, rev_trim, rev_trim_prev, early_trim, lfe_slots, lfe_filters, lfe_hot, safety, conv, bass, calib, .. } = lis;
+            let ListenerRender { panner, pairs, rev_bus, rev_out, rev_slots, rev_gain, rev_trim, rev_trim_prev, early_trim, lfe_slots, lfe_filters, lfe_hot, safety, conv, bass, calib, dbap, .. } = lis;
             let n = panner.num_outputs().min(MAX_AUDIO_CHANNELS);
 
             for o in 0..n_o {
@@ -488,7 +492,10 @@ impl SceneRenderState {
                     let nb = block.min(left.len()).min(right.len());
                     bin.render_add(&combined.channel(0)[..nb], az, el, &mut left[..nb], &mut right[..nb]);
                 } else {
-                    panner.gains(az, el, &mut target[..n]);
+                    match dbap.as_deref() {
+                        Some(d) => d.gains(az, el, &mut target[..n]),
+                        None => panner.gains(az, el, &mut target[..n]),
+                    }
                     let prev = &mut pair.prev_gains;
                     if !pair.prev_valid {
                         // First block: start at the target, don't ramp from garbage.
@@ -543,7 +550,10 @@ impl SceneRenderState {
                             elevation: tel,
                         });
                     }
-                    pair.refl_dec.render_add(&self.outputs[o].early, &self.tap_targets, Some(&*panner), out, block);
+                    match dbap.as_deref() {
+                        Some(d) => pair.refl_dec.render_add_with(&self.outputs[o].early, &self.tap_targets, Some(d), out, block),
+                        None => pair.refl_dec.render_add(&self.outputs[o].early, &self.tap_targets, Some(&*panner), out, block),
+                    }
                 }
             }
 
@@ -714,6 +724,7 @@ pub(crate) enum Garbage {
     Conv(ConvGarbage),
     Bass(Box<BassManager>),
     Calib(Box<CalibSwap>),
+    Dbap(Box<DbapPanner>),
 }
 
 /// Payload of [`Command::SetCalibration`]: the stage to install when the listener has none (the
@@ -744,6 +755,7 @@ pub(crate) enum Command {
     SetBass { listener: usize, mgr: Box<BassManager> },
     SetBassEnabled { listener: usize, on: bool },
     SetCalibration { listener: usize, swap: Box<CalibSwap> },
+    SetPanner { listener: usize, dbap: Option<Box<DbapPanner>> },
 }
 
 impl SceneRenderState {
@@ -787,6 +799,18 @@ impl SceneRenderState {
                     l.bass = Some(mgr);
                 }
                 None => sink(Garbage::Bass(mgr)),
+            },
+            Command::SetPanner { listener, dbap } => match self.listeners.get_mut(listener) {
+                Some(l) => {
+                    if let Some(old) = std::mem::replace(&mut l.dbap, dbap) {
+                        sink(Garbage::Dbap(old));
+                    }
+                }
+                None => {
+                    if let Some(d) = dbap {
+                        sink(Garbage::Dbap(d));
+                    }
+                }
             },
             Command::SetCalibration { listener, mut swap } => {
                 if let Some(l) = self.listeners.get_mut(listener) {
