@@ -18,7 +18,7 @@ fitted to the measurements.
 
 ## Making it again
 
-Unpack `D1.zip`, then from the Pulsar-Native root:
+Unpack `D1.zip`, then from the root of this repository:
 
 ```
 cargo run --release -p quasar-audio --example fit_head <D1/D1_HRIR_WAV/48K_24bit> crates/quasar/head/head.bin
