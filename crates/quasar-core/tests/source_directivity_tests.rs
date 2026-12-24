@@ -91,23 +91,3 @@ fn emission_angle_from_orientation() {
     assert!(emission_cos(Some([0.0; 3]), e, [0.0; 3]).is_none());
     assert!(emission_cos(Some([0.0, 0.0, 1.0]), e, e).is_none());
 }
-
-#[test]
-fn bounce_point_is_recovered_from_arrival_direction_and_path_length() {
-    // Wall at x = 3; emitter and listener on its left. Image-source construction:
-    let e = [0.0_f32, 1.0, 0.0];
-    let l = [-1.0, 1.5, -4.0];
-    let image = [6.0_f32, 1.0, 0.0]; // e mirrored in x = 3
-    let v = [image[0] - l[0], image[1] - l[1], image[2] - l[2]];
-    let t = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt(); // total path
-    let s = (3.0 - l[0]) / v[0]; // L + s v is on the wall
-    let p = [l[0] + s * v[0], l[1] + s * v[1], l[2] + s * v[2]];
-    let dir = [p[0] - l[0], p[1] - l[1], p[2] - l[2]];
-    let got = first_order_bounce_point(e, l, dir, t).expect("bounce point");
-    for k in 0..3 {
-        assert!(close(got[k], p[k], 2e-4), "axis {k}: {} vs {}", got[k], p[k]);
-    }
-    // Degenerate: path shorter than the direct distance.
-    assert!(first_order_bounce_point(e, l, dir, 1.0).is_none());
-    assert!(first_order_bounce_point(e, l, [0.0; 3], t).is_none());
-}

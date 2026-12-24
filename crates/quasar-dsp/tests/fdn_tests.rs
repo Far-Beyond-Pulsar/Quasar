@@ -2,34 +2,32 @@
 //! scaling (#66).
 
 use quasar_core::bands::Band8;
-use quasar_core::param_exchange::SpatialCoefficients;
 use quasar_dsp::audio_buffer::AudioBuffer;
 use quasar_dsp::biquad::BiquadFilter;
 use quasar_dsp::late_reverb::{fdn_delay_lengths, FdnReverbNode, FDN_LINES};
-use quasar_dsp::node_graph::AudioNode;
 
 const BLOCK: usize = 256;
 const RATES: [f32; 3] = [44_100.0, 48_000.0, 96_000.0];
 
-fn params(t60: Band8, wet_db: f32) -> SpatialCoefficients {
-    SpatialCoefficients {
-        source_id: 0,
-        direct_gain: Band8::splat(1.0),
-        direct_delay_samples: 0.0,
-        direct_azimuth: 0.0,
-        direct_elevation: 0.0,
-        early_reflections: Vec::new(),
-        late_t60: t60,
-        late_gain_db: wet_db,
-        early_late_split_secs: 0.0,
-        directivity_gain: quasar_core::bands::Band8::splat(1.0),
-        version: 0,
-    }
+/// A reverb's decay and level, as a test asks for them.
+struct Params {
+    t60: Band8,
+    wet: f32,
+}
+
+fn params(t60: Band8, wet_db: f32) -> Params {
+    Params { t60, wet: 10.0_f32.powf(wet_db / 20.0) }
+}
+
+fn process(node: &mut FdnReverbNode, input: &AudioBuffer, out: &mut AudioBuffer, params: &Params) {
+    node.set_wet(params.wet);
+    node.set_t60(&params.t60);
+    node.process_bus(input.channel(0), out, 1);
 }
 
 /// Impulse response (wet output, 0 dB) of `len` samples.
 fn impulse_response(fs: f32, t60: Band8, len: usize) -> Vec<f32> {
-    let mut node = FdnReverbNode::new(1, fs);
+    let mut node = FdnReverbNode::new(fs);
     let p = params(t60, 0.0);
     let mut ir = Vec::with_capacity(len);
     let mut input = AudioBuffer::new(1, BLOCK as u16);
@@ -41,7 +39,7 @@ fn impulse_response(fs: f32, t60: Band8, len: usize) -> Vec<f32> {
             input.set(0, 0, 1.0);
             first = false;
         }
-        node.process(&input, &mut out, &p);
+        process(&mut node, &input, &mut out, &p);
         ir.extend_from_slice(out.channel(0));
     }
     ir.truncate(len);
@@ -132,7 +130,7 @@ fn t60_changes_are_smoothed_per_sample() {
     // Steady noise through the reverb, then the T60 jumps 6 s -> 0.4 s between two blocks:
     // the output must not step at the block boundary (gains glide linearly per sample).
     let fs = 48_000.0;
-    let mut node = FdnReverbNode::new(1, fs);
+    let mut node = FdnReverbNode::new(fs);
     let mut input = AudioBuffer::new(1, BLOCK as u16);
     let mut out = AudioBuffer::new(1, BLOCK as u16);
     let mut seed = 0x9e37_79b9_u32;
@@ -150,7 +148,7 @@ fn t60_changes_are_smoothed_per_sample() {
         for i in 0..BLOCK {
             input.set(0, i as u16, 0.3 * noise());
         }
-        node.process(&input, &mut out, if b < 200 { &long } else { &short });
+        process(&mut node, &input, &mut out, if b < 200 { &long } else { &short });
         let ch = out.channel(0);
         for (i, &v) in ch.iter().enumerate() {
             let step = (v - last).abs();
@@ -176,7 +174,7 @@ fn wet_level_is_calibrated_independent_of_t60() {
     // the impulse-response energy that grows with T60).
     for &t60 in &[0.5_f32, 2.0, 6.0] {
         let fs = 48_000.0;
-        let mut node = FdnReverbNode::new(1, fs);
+        let mut node = FdnReverbNode::new(fs);
         let p = params(Band8::splat(t60), 0.0); // wet = 1
         let mut input = AudioBuffer::new(1, BLOCK as u16);
         let mut out = AudioBuffer::new(1, BLOCK as u16);
@@ -192,7 +190,7 @@ fn wet_level_is_calibrated_independent_of_t60() {
                 // Uniform noise scaled to unit RMS.
                 input.set(0, i as u16, ((seed as f32 / u32::MAX as f32) * 2.0 - 1.0) * 3.0_f32.sqrt());
             }
-            node.process(&input, &mut out, &p);
+            process(&mut node, &input, &mut out, &p);
             if b >= blocks / 2 {
                 for &v in out.channel(0) {
                     sum2 += (v as f64) * (v as f64);
@@ -211,7 +209,7 @@ fn wet_level_is_calibrated_independent_of_t60() {
 fn no_nan_and_bounded_for_extreme_parameters() {
     let fs = 48_000.0;
     for t60 in [Band8::splat(0.0), Band8::splat(1e6), Band8::splat(f32::NAN), Band8::new([0.01, 100.0, 0.05, 60.0, 0.5, 3.0, 9.0, 0.2])] {
-        let mut node = FdnReverbNode::new(1, fs);
+        let mut node = FdnReverbNode::new(fs);
         let p = params(t60, 6.0);
         let mut input = AudioBuffer::new(1, BLOCK as u16);
         let mut out = AudioBuffer::new(1, BLOCK as u16);
@@ -224,7 +222,7 @@ fn no_nan_and_bounded_for_extreme_parameters() {
                 seed ^= seed << 5;
                 input.set(0, i as u16, (seed as f32 / u32::MAX as f32) * 2.0 - 1.0);
             }
-            node.process(&input, &mut out, &p);
+            process(&mut node, &input, &mut out, &p);
             for &v in out.channel(0) {
                 assert!(v.is_finite(), "non-finite output for {t60:?}");
                 peak = peak.max(v.abs());
@@ -233,11 +231,11 @@ fn no_nan_and_bounded_for_extreme_parameters() {
         assert!(peak < 50.0, "output must stay bounded: {peak} for {t60:?}");
     }
     // Silence in, silence out (no denormal / self-oscillation).
-    let mut node = FdnReverbNode::new(1, fs);
+    let mut node = FdnReverbNode::new(fs);
     let silence = AudioBuffer::new(1, BLOCK as u16);
     let mut out = AudioBuffer::new(1, BLOCK as u16);
     for _ in 0..20 {
-        node.process(&silence, &mut out, &params(Band8::splat(2.0), 0.0));
+        process(&mut node, &silence, &mut out, &params(Band8::splat(2.0), 0.0));
         assert!(out.channel(0).iter().all(|&v| v == 0.0));
     }
 }
@@ -263,8 +261,8 @@ fn delay_lengths_scale_with_the_sample_rate_and_are_coprime() {
             }
         }
         // Modal density (total delay in seconds) is the same at every rate.
-        let node = FdnReverbNode::new(1, fs);
-        let total48 = FdnReverbNode::new(1, 48_000.0).total_delay_secs();
+        let node = FdnReverbNode::new(fs);
+        let total48 = FdnReverbNode::new(48_000.0).total_delay_secs();
         assert!(
             (node.total_delay_secs() / total48 - 1.0).abs() < 0.01,
             "fs {fs}: total delay {} s vs {} s",
@@ -321,7 +319,7 @@ fn echo_density_builds_up_at_the_same_rate_at_every_sample_rate() {
 #[test]
 fn bus_outputs_are_decorrelated_and_zero_lag_uncorrelated_with_the_input() {
     let fs = 48_000.0;
-    let mut node = FdnReverbNode::new(1, fs);
+    let mut node = FdnReverbNode::new(fs);
     node.set_t60(&Band8::splat(2.0));
     node.set_wet(1.0);
     let n_out = 8;
@@ -361,4 +359,41 @@ fn bus_outputs_are_decorrelated_and_zero_lag_uncorrelated_with_the_input() {
     println!("bus: max inter-channel |rho| = {max_rho:.3}");
     // Measured 0.09 (T60 2 s; 0.14 at 0.5 s, 0.09 at 6 s) over all 31 outputs.
     assert!(max_rho < 0.15, "bus channels must be decorrelated: {max_rho}");
+}
+
+fn max_step(x: &[f32]) -> f32 {
+    x.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0, f32::max)
+}
+
+/// The reverb send level (wet gain) is ramped per sample across a block.
+#[test]
+fn reverb_wet_level_ramps_per_sample() {
+    let mut rev = FdnReverbNode::new(48_000.0);
+
+    let mut p = params(Band8::splat(0.5), 0.0);
+    let mut dc = AudioBuffer::new(1, BLOCK as u16);
+    for i in 0..BLOCK {
+        dc.set(0, i as u16, 0.5);
+    }
+    let mut out = AudioBuffer::new(1, BLOCK as u16);
+    // Let the FDN settle on DC at full send level.
+    for _ in 0..200 {
+        process(&mut rev, &dc, &mut out, &p);
+    }
+    let before = out.channel(0)[BLOCK - 1];
+    assert!(before.abs() > 1e-3, "reverb must produce output, got {before}");
+
+    // Drop the send by 20 dB: with a per-sample ramp, no step exceeds the ramp slope
+    // times the output level (plus the FDN's own tiny sample-to-sample variation).
+    p.wet = 0.1;
+    process(&mut rev, &dc, &mut out, &p);
+    let step = max_step(&out.channel(0)[..BLOCK]);
+    let slope = (1.0 - 0.1) / BLOCK as f32 * before.abs();
+    assert!(step <= slope * 2.0 + 1e-4, "step {step} vs ramp slope {slope}");
+    // And the level ends 20 dB lower once the lines have re-settled.
+    for _ in 0..200 {
+        process(&mut rev, &dc, &mut out, &p);
+    }
+    let after = out.channel(0)[BLOCK - 1];
+    assert!((after / before - 0.1).abs() < 0.02, "level ratio {}", after / before);
 }

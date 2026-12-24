@@ -25,19 +25,19 @@ fn bump() {
 unsafe impl GlobalAlloc for CountingAlloc {
     unsafe fn alloc(&self, l: Layout) -> *mut u8 {
         bump();
-        System.alloc(l)
+        unsafe { System.alloc(l) }
     }
     unsafe fn alloc_zeroed(&self, l: Layout) -> *mut u8 {
         bump();
-        System.alloc_zeroed(l)
+        unsafe { System.alloc_zeroed(l) }
     }
     unsafe fn realloc(&self, p: *mut u8, l: Layout, n: usize) -> *mut u8 {
         bump();
-        System.realloc(p, l, n)
+        unsafe { System.realloc(p, l, n) }
     }
     unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
         let _ = FREES.try_with(|c| c.set(c.get() + 1));
-        System.dealloc(p, l)
+        unsafe { System.dealloc(p, l) }
     }
 }
 

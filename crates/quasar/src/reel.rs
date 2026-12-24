@@ -1,0 +1,249 @@
+//! Going through a sound: where it is in it, and the frames of each block from
+//! there at the speed it is played.
+
+use std::sync::Arc;
+
+use crate::stream::StreamReader;
+use crate::{BLOCK, Clip, RATE};
+
+/// What is played.
+pub enum Sound {
+    Clip(Arc<Clip>),
+    Stream(StreamReader),
+    /// Nothing, for as long as a sound of this many frames takes: a session
+    /// with no device keeps time without decoding anything.
+    Silence(u64),
+}
+
+/// The most frames of a sound one block reads: the fastest pitch, and one
+/// frame before and two after for the interpolation.
+pub(crate) const READ: usize = BLOCK * 4 + 4;
+
+/// A sound and where it is. A [`Voice`](crate::Voice) has one of its own, or
+/// hears that of a [`Feed`](crate::Feed) with others.
+pub(crate) struct Reel {
+    sound: Sound,
+    looping: bool,
+    /// Frames of the sound played; a loop counts on.
+    position: f64,
+    /// Frames of the sound to a frame of the mix, at the last block's end.
+    step: f64,
+    begun: bool,
+    /// A stream that had nothing to give where it was heard: it waits there.
+    dry: bool,
+}
+
+/// The frames of a block, to be copied channel by channel.
+pub(crate) struct Turn {
+    first: i64,
+    count: usize,
+    /// `None` at the sound's own speed: nothing is resampled.
+    path: Option<Path>,
+}
+
+impl Reel {
+    /// `from` seconds into `sound`.
+    pub(crate) fn new(mut sound: Sound, looping: bool, from: f64) -> Self {
+        if from > 0.0
+            && let Sound::Stream(stream) = &mut sound
+        {
+            // Its first read then says where to decode from.
+            stream.suspend();
+        }
+        Self {
+            sound,
+            looping,
+            position: (from.max(0.0) * f64::from(RATE)).round(),
+            step: 1.0,
+            begun: false,
+            dry: false,
+        }
+    }
+
+    pub(crate) fn position(&self) -> f64 {
+        self.position
+    }
+
+    pub(crate) fn channels(&self) -> usize {
+        match &self.sound {
+            Sound::Clip(clip) => clip.channels(),
+            Sound::Stream(stream) => stream.channels(),
+            Sound::Silence(_) => 1,
+        }
+    }
+
+    /// Frames of the sound, when known.
+    fn length(&self) -> Option<u64> {
+        match &self.sound {
+            Sound::Clip(clip) => Some(clip.frames() as u64),
+            Sound::Stream(stream) => stream.length(),
+            Sound::Silence(frames) => Some(*frames),
+        }
+    }
+
+    pub(crate) fn at_end(&self) -> bool {
+        match self.length() {
+            Some(0) => true,
+            Some(length) => !self.looping && self.position >= length as f64,
+            None => false,
+        }
+    }
+
+    /// Where a block at `pitch` ends, and what each of its frames adds to the
+    /// step: the speed goes evenly from the last block's to the new one.
+    fn ahead(&mut self, pitch: f32) -> (f64, f64) {
+        if !self.begun {
+            // The first block has nothing to come from.
+            self.step = f64::from(pitch);
+        }
+        let bend = (f64::from(pitch) - self.step) / BLOCK as f64;
+        let frames = BLOCK as f64;
+        let travel = frames * self.step + 0.5 * frames * (frames - 1.0) * bend;
+        (self.position + travel, bend)
+    }
+
+    /// Go on for a block that nobody hears.
+    pub(crate) fn pass(&mut self, pitch: f32) {
+        let (end, _) = self.ahead(pitch);
+        if let Sound::Stream(stream) = &mut self.sound {
+            stream.suspend();
+        }
+        self.dry = false;
+        self.begun = true;
+        self.step = f64::from(pitch);
+        self.position = end;
+    }
+
+    /// Go on for a block that is heard: its frames, or `None` when they are
+    /// not decoded yet. A sound that has not begun then waits for its first
+    /// frame, and one that ran dry while it `was_heard` waits where it is; one
+    /// heard again goes on until it catches up.
+    pub(crate) fn play(&mut self, pitch: f32, was_heard: bool) -> Option<Turn> {
+        if matches!(self.sound, Sound::Silence(_)) {
+            self.pass(pitch);
+            return None;
+        }
+        let (end, bend) = self.ahead(pitch);
+        let whole = self.position.floor();
+        let turn = if bend == 0.0 && self.step == 1.0 && self.position == whole {
+            Turn {
+                first: whole as i64,
+                count: BLOCK,
+                path: None,
+            }
+        } else {
+            let first = whole as i64 - 1;
+            let count = ((end.ceil() as i64 + 2 - first) as usize).min(READ);
+            let offset = self.position - first as f64;
+            Turn {
+                first,
+                count,
+                path: Some(Path::new(offset, self.step, bend, count)),
+            }
+        };
+        if let Sound::Stream(stream) = &mut self.sound
+            && !stream.reach(turn.first, turn.count)
+        {
+            self.dry |= was_heard;
+            if self.begun {
+                self.step = f64::from(pitch);
+                if !self.dry {
+                    self.position = end;
+                }
+            }
+            return None;
+        }
+        self.dry = false;
+        self.begun = true;
+        self.step = f64::from(pitch);
+        self.position = end;
+        Some(turn)
+    }
+
+    /// One channel of the block `turn`, which [`play`](Self::play) gave last.
+    pub(crate) fn copy(
+        &self,
+        turn: &Turn,
+        channel: usize,
+        out: &mut [f32; BLOCK],
+        scratch: &mut [f32; READ],
+    ) {
+        let read = |out: &mut [f32]| match &self.sound {
+            Sound::Clip(clip) => clip.read(channel, turn.first, self.looping, out),
+            Sound::Stream(stream) => stream.copy(channel, turn.first, out),
+            Sound::Silence(_) => out.fill(0.0),
+        };
+        match &turn.path {
+            None => read(out),
+            Some(path) => {
+                let samples = &mut scratch[..turn.count];
+                read(samples);
+                path.along(samples, out);
+            }
+        }
+    }
+}
+
+/// Where in a sound's samples each frame of a block falls when it is not
+/// played at its own speed.
+struct Path {
+    /// The sample before each frame, and how far the frame is past it.
+    whole: [u32; BLOCK],
+    part: [f32; BLOCK],
+}
+
+impl Path {
+    /// From `offset` on, at `step` samples a frame that grows by `bend` each
+    /// frame, within `count` samples.
+    fn new(offset: f64, step: f64, bend: f64, count: usize) -> Self {
+        // In 32.32 fixed point, which a processor steps through faster than
+        // it turns numbers into indices, and exact to a ten-millionth here.
+        const ONE: f64 = (1u64 << 32) as f64;
+        let (mut at, mut step) = ((offset * ONE) as i64, (step * ONE) as i64);
+        let bend = (bend * ONE) as i64;
+        let last = count.saturating_sub(3) as u32;
+        let mut path = Self {
+            whole: [0; BLOCK],
+            part: [0.0; BLOCK],
+        };
+        for (whole, part) in path.whole.iter_mut().zip(&mut path.part) {
+            *whole = ((at >> 32) as u32).clamp(1, last);
+            *part = (at as u32 >> 1) as i32 as f32 * (1.0 / (1u32 << 31) as f32);
+            at += step;
+            step += bend;
+        }
+        path
+    }
+
+    /// `samples` at each frame, on the cubic (Catmull-Rom) curve through the
+    /// four around it.
+    fn along(&self, samples: &[f32], out: &mut [f32; BLOCK]) {
+        const LANES: usize = 16;
+        let frames = self
+            .whole
+            .chunks_exact(LANES)
+            .zip(self.part.chunks_exact(LANES));
+        for (out, (whole, part)) in out.chunks_exact_mut(LANES).zip(frames) {
+            // Gathered first, so that the arithmetic runs on many at a time.
+            let mut near = [[0.0f32; LANES]; 4];
+            for (lane, whole) in whole.iter().enumerate() {
+                let whole = *whole as usize;
+                if let Some([a, b, c, d]) = samples.get(whole - 1..whole + 3) {
+                    near[0][lane] = *a;
+                    near[1][lane] = *b;
+                    near[2][lane] = *c;
+                    near[3][lane] = *d;
+                }
+            }
+            let [a, b, c, d] = &near;
+            for (lane, (out, t)) in out.iter_mut().zip(part).enumerate() {
+                let (a, b, c, d) = (a[lane], b[lane], c[lane], d[lane]);
+                let one = 0.5 * (c - a);
+                let two = a - 2.5 * b + 2.0 * c - 0.5 * d;
+                let three = 0.5 * (d - a) + 1.5 * (b - c);
+                *out = ((three * t + two) * t + one) * t + b;
+            }
+        }
+    }
+}
+const _: () = assert!(BLOCK.is_multiple_of(16));

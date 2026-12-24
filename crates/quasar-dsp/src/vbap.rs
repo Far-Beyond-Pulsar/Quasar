@@ -133,7 +133,7 @@ enum Kind {
 }
 
 /// A speaker panner driven by a listener-space direction: implemented by [`VbapPanner`] and
-/// [`crate::dbap::DbapPanner`], so the direct path and the reflection decoder can use either.
+/// [`crate::dbap::DbapPanner`], so whatever pans can use either.
 pub trait SpeakerPanner {
     /// Number of output slots.
     fn num_outputs(&self) -> usize;

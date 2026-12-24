@@ -50,10 +50,8 @@
 //!
 //! All memory is allocated at construction. NEVER allocates during processing.
 
-use crate::audio_buffer::{AudioBuffer, DEFAULT_BLOCK_SIZE};
-use crate::node_graph::AudioNode;
+use crate::audio_buffer::AudioBuffer;
 use quasar_core::bands::Band8;
-use quasar_core::param_exchange::SpatialCoefficients;
 
 /// Number of delay lines.
 pub const FDN_LINES: usize = 32;
@@ -139,8 +137,8 @@ type LineGains = [f32; 3];
 
 /// Implementation of a Feedback Delay Network reverberator (see the module docs).
 ///
-/// Used either as a mono-in / N-out [`AudioNode`] (the wet signal only) or as
-/// a shared bus through [`FdnReverbNode::process_bus`].
+/// A shared bus: one channel in, any number of diffuse channels out, the wet
+/// signal only ([`FdnReverbNode::process_bus`]).
 pub struct FdnReverbNode {
     sample_rate: f32,
     lens: [usize; FDN_LINES],
@@ -185,14 +183,11 @@ pub struct FdnReverbNode {
     h: Vec<f32>,
     xin: Vec<f32>,
     ssum: Vec<f32>,
-    input_channels: u16,
-    output_channels: u16,
 }
 
 impl FdnReverbNode {
-    /// Create a new FDN reverb. `input_channels` sets the [`AudioNode`] channel
-    /// count: the input is folded to mono and output channel `c` is Hadamard row `c + 1`.
-    pub fn new(input_channels: u16, sample_rate: f32) -> Self {
+    /// Create a new FDN reverb for signals of `sample_rate`.
+    pub fn new(sample_rate: f32) -> Self {
         let sr = if sample_rate.is_finite() && sample_rate > 8000.0 { sample_rate } else { 48_000.0 };
         let lens = fdn_delay_lengths(sr);
         let mut off = [0usize; FDN_LINES];
@@ -247,8 +242,6 @@ impl FdnReverbNode {
             h: vec![0.0; FDN_LINES * chunk],
             xin: vec![0.0; chunk],
             ssum: vec![0.0; chunk],
-            input_channels,
-            output_channels: input_channels,
         };
         node.set_t60(&Band8::splat(2.0));
         node
@@ -326,12 +319,23 @@ impl FdnReverbNode {
         }
     }
 
-    /// Update the reverb from spatial coefficients: the T60 and the wet level
-    /// (`late_gain_db`) are both taken from `params` (this is the [`AudioNode`] path;
-    /// a bus owner calls [`Self::set_t60`] / [`Self::set_wet`] itself).
-    pub fn update_from_coefficients(&mut self, params: &SpatialCoefficients) {
-        self.wet = if params.late_gain_db.is_finite() { 10.0_f32.powf(params.late_gain_db.min(40.0) / 20.0) } else { 0.0 };
-        self.set_t60(&params.late_t60);
+    /// Forget what still rings.
+    pub fn reset(&mut self) {
+        for v in self.ring.iter_mut() {
+            *v = 0.0;
+        }
+        self.pos = [0; FDN_LINES];
+        self.low_state = [0.0; FDN_LINES];
+        self.high_state = [0.0; FDN_LINES];
+        for v in self.pre.iter_mut() {
+            *v = 0.0;
+        }
+        self.pre_pos = 0;
+        self.ramp_valid = false;
+        for v in self.ohist.iter_mut() {
+            *v = 0.0;
+        }
+        self.owr = 0;
     }
 
     /// Shared reverb BUS: a mono input in, `n_out` DIFFUSE output channels out.
@@ -464,57 +468,6 @@ impl FdnReverbNode {
         }
         self.gains_cur = self.gains_tgt;
         self.out_cur = self.out_tgt;
-    }
-}
-
-impl AudioNode for FdnReverbNode {
-    /// Folds the input to mono and writes the WET signal only (output channel `c` =
-    /// Hadamard row `c + 1`); T60 and wet level are taken from `params`.
-    fn process(&mut self, input: &AudioBuffer, output: &mut AudioBuffer, params: &SpatialCoefficients) {
-        debug_assert_eq!(input.channels(), self.input_channels);
-        debug_assert_eq!(output.channels(), self.output_channels);
-        debug_assert_eq!(input.samples(), output.samples());
-
-        self.update_from_coefficients(params);
-
-        let n = (input.samples() as usize).min(output.samples() as usize).min(DEFAULT_BLOCK_SIZE);
-        let mut mono = [0.0_f32; DEFAULT_BLOCK_SIZE];
-        let ch = (input.channels() as usize).max(1);
-        for i in 0..n {
-            let mut s = 0.0;
-            for c in 0..input.channels() as usize {
-                s += input.channel(c as u16)[i];
-            }
-            mono[i] = s / ch as f32;
-        }
-        let n_out = (self.output_channels as usize).min(FDN_MAX_BUS_OUTPUTS);
-        self.run(&mono[..n], output, n_out);
-    }
-
-    fn reset(&mut self) {
-        for v in self.ring.iter_mut() {
-            *v = 0.0;
-        }
-        self.pos = [0; FDN_LINES];
-        self.low_state = [0.0; FDN_LINES];
-        self.high_state = [0.0; FDN_LINES];
-        for v in self.pre.iter_mut() {
-            *v = 0.0;
-        }
-        self.pre_pos = 0;
-        self.ramp_valid = false;
-        for v in self.ohist.iter_mut() {
-            *v = 0.0;
-        }
-        self.owr = 0;
-    }
-
-    fn input_channels(&self) -> u16 {
-        self.input_channels
-    }
-
-    fn output_channels(&self) -> u16 {
-        self.output_channels
     }
 }
 

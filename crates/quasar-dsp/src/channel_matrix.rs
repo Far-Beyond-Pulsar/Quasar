@@ -25,7 +25,7 @@
 //! (`sum M^2`) and a per-input power ([`ChannelMatrix::input_power`]) are available for checks.
 
 use crate::audio_buffer::{AudioBuffer, DEFAULT_BLOCK_SIZE, MAX_AUDIO_CHANNELS};
-use crate::master_decoder::SpeakerLayout;
+use crate::layout::SpeakerLayout;
 
 /// `1 / sqrt(2)`: the -3 dB coefficient of the BS.775 downmixes.
 pub const BS775_K: f32 = std::f32::consts::FRAC_1_SQRT_2;

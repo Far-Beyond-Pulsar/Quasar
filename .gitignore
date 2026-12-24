@@ -16,11 +16,3 @@ target/
 #  option (not recommended) you can uncomment the following to ignore the entire idea folder.
 #.idea/
 
-# Added by cargo
-
-/target
-/examples/basic/bake_cache
-examples/basic/assets/holiday.wav
-examples/basic/src/old_main.rs.txt
-examples/basic/src/old_v3.rs.txt
-/examples/basic/target-check

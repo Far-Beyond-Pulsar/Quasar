@@ -1,21 +1,15 @@
 [package]
 name = "quasar-audio"
 version.workspace = true
-edition.workspace = true
+edition = "2024"
 license.workspace = true
 authors.workspace = true
-description = "Quasar spatial audio engine facade crate"
-
-[lib]
+description = "Quasar's playback engine: decoding, streaming, voices, buses and the mix for speakers and headphones, with no device and no thread of its own"
 
 [dependencies]
 quasar-core = { workspace = true }
-quasar-materials = { workspace = true }
 quasar-dsp = { workspace = true }
-quasar-backends = { workspace = true }
-log = { workspace = true }
-hound = { version = "3", optional = true }
-
-[features]
-default = []
-streaming = ["hound"]
+# The loudness standard (BS.1770, EBU R 128).
+ebur128 = "0.1.11"
+# The WAV, Ogg Vorbis, MP3 and FLAC readers.
+symphonia = { version = "0.5.5", default-features = false, features = ["wav", "pcm", "adpcm", "ogg", "vorbis", "mp3", "flac"] }

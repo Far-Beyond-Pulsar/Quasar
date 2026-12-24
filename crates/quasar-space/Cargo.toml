@@ -1,0 +1,7 @@
+[package]
+name = "quasar-space"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+authors.workspace = true
+description = "How sound reaches a listener through a level: the open space as rooms and openings, and one search through them, with no engine and no thread of its own"

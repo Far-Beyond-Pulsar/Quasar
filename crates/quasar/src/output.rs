@@ -1,0 +1,104 @@
+//! The mix as a device takes it: at its rate, for its channels, in pieces of
+//! any size.
+
+use crate::resampler::PolyphaseResampler;
+use quasar_dsp::set_flush_to_zero;
+
+use crate::stage::MOST_SPEAKERS;
+use crate::{BLOCK, Mixer, RATE};
+
+/// A block for each channel that can be played on.
+type Frames = [[f32; BLOCK]; MOST_SPEAKERS];
+
+/// One opened device's end of the mixer. It is made anew for each device;
+/// the mixer, with every playing sound, stays.
+pub struct Output {
+    channels: usize,
+    /// Channels that are taken from the mixer: two for a device with one.
+    played: usize,
+    resampler: Option<PolyphaseResampler>,
+    /// Mixed frames not yet given out, from `used` on.
+    block: Box<Frames>,
+    used: usize,
+    begun: bool,
+}
+
+impl Output {
+    pub fn new(rate: u32, channels: usize) -> Self {
+        let played = channels.clamp(2, MOST_SPEAKERS);
+        Self {
+            channels: channels.max(1),
+            played,
+            resampler: (rate != RATE)
+                .then(|| PolyphaseResampler::new(played, f64::from(RATE), f64::from(rate))),
+            block: Box::new([[0.0; BLOCK]; MOST_SPEAKERS]),
+            used: BLOCK,
+            begun: false,
+        }
+    }
+
+    /// Fill `out` (the device's interleaved channels) with the next frames.
+    /// Each channel gets its speaker's, a single one the left and the right;
+    /// those the mixer's stage has no speaker for are silent.
+    pub fn fill(&mut self, mixer: &mut Mixer, out: &mut [f32]) {
+        if !self.begun {
+            // This is the device's thread: numbers too small to hear are
+            // zero, or a fading sound would cost many times as much.
+            set_flush_to_zero();
+            self.begun = true;
+        }
+        let channels = self.channels;
+        for piece in out.chunks_mut(BLOCK * channels) {
+            let count = piece.len() / channels;
+            let mut frames = [[0.0; BLOCK]; MOST_SPEAKERS];
+            self.next(mixer, &mut frames, count);
+            if channels == 1 {
+                let [left, right, ..] = &frames;
+                for (out, (l, r)) in piece.iter_mut().zip(left.iter().zip(right)) {
+                    *out = 0.5 * (l + r);
+                }
+                continue;
+            }
+            for (i, frame) in piece.chunks_mut(channels).enumerate() {
+                frame.fill(0.0);
+                for (out, samples) in frame.iter_mut().zip(&frames) {
+                    *out = samples.get(i).copied().unwrap_or(0.0);
+                }
+            }
+        }
+    }
+
+    /// The next `count` frames into `out`.
+    fn next(&mut self, mixer: &mut Mixer, out: &mut Frames, count: usize) {
+        let mut done = 0;
+        while done < count {
+            if self.used == BLOCK {
+                mixer.block();
+                for (at, block) in self.block.iter_mut().enumerate().take(self.played) {
+                    match mixer.speaker(at) {
+                        Some(samples) => block.copy_from_slice(samples),
+                        None => block.fill(0.0),
+                    }
+                }
+                self.used = 0;
+            }
+            let from = self.block.each_ref().map(|block| &block[self.used..]);
+            match &mut self.resampler {
+                Some(resampler) => {
+                    let mut out = out.each_mut().map(|out| &mut out[done..count]);
+                    let step = resampler.process(&from[..self.played], &mut out[..self.played]);
+                    self.used += step.consumed;
+                    done += step.produced;
+                }
+                None => {
+                    let run = from[0].len().min(count - done);
+                    for (out, from) in out.iter_mut().zip(from).take(self.played) {
+                        out[done..done + run].copy_from_slice(&from[..run]);
+                    }
+                    self.used += run;
+                    done += run;
+                }
+            }
+        }
+    }
+}

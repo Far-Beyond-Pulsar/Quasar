@@ -1,12 +1,8 @@
 //! Constant-power VBAP panner tests (`quasar_dsp::vbap`).
 
-use quasar_core::bands::Band8;
-use quasar_core::param_exchange::SpatialCoefficients;
-use quasar_dsp::audio_buffer::AudioBuffer;
-use quasar_dsp::master_decoder::{
-    layout_lfe, layout_panner, layout_positions, DecoderMode, MasterSpatialDecoderNode, SpeakerLayout,
+use quasar_dsp::layout::{
+    layout_lfe, layout_panner, layout_positions, SpeakerLayout,
 };
-use quasar_dsp::node_graph::AudioNode;
 use quasar_dsp::vbap::VbapPanner;
 use std::f32::consts::PI;
 
@@ -239,62 +235,10 @@ fn mono_and_empty_layouts() {
     p.gains(0.0, 0.0, &mut g);
 }
 
-fn coeffs(az: f32, el: f32) -> SpatialCoefficients {
-    SpatialCoefficients {
-        source_id: 0,
-        direct_gain: Band8::splat(1.0),
-        direct_delay_samples: 0.0,
-        direct_azimuth: az,
-        direct_elevation: el,
-        early_reflections: Vec::new(),
-        late_t60: Band8::splat(0.5),
-        late_gain_db: -10.0,
-        early_late_split_secs: 0.0,
-        directivity_gain: quasar_core::bands::Band8::splat(1.0),
-        version: 0,
-    }
-}
-
-/// The decoder node ramps gains per sample, so a pan change between blocks
-/// produces no step at the block boundary (slope only).
-#[test]
-fn decoder_node_ramps_across_block_boundary() {
-    const N: u16 = 256;
-    let mut node = MasterSpatialDecoderNode::new(DecoderMode::Vbap { layout: SpeakerLayout::Stereo }, 48_000.0);
-    let mut input = AudioBuffer::new(1, N);
-    for i in 0..N {
-        input.set(0, i, 1.0);
-    }
-    let mut stream: [Vec<f32>; 2] = [Vec::new(), Vec::new()];
-    for az in [-30.0f32, -30.0, 30.0, 30.0] {
-        let mut out = AudioBuffer::new(2, N);
-        node.process(&input, &mut out, &coeffs(deg(az), 0.0));
-        for ch in 0..2u16 {
-            stream[ch as usize].extend_from_slice(out.channel(ch));
-        }
-    }
-    // First block is exactly the target (no ramp from garbage): left = 1.
-    assert!((stream[0][0] - 1.0).abs() < 1e-4 && stream[1][0].abs() < 1e-4);
-    let mut max_step = 0.0f32;
-    for ch in 0..2 {
-        for w in stream[ch].windows(2) {
-            max_step = max_step.max((w[1] - w[0]).abs());
-        }
-    }
-    // Since 09ee8d4 the block-to-block pan is a normalised (constant-power) lerp. For a full L -> R
-    // swing (orthogonal gain vectors, as here) its steepest slope is 1.62 / N per sample (at t ~ 0.65)
-    // instead of the plain lerp's 1 / N. A block-boundary step would be ~1.0 / 1 sample, so 1.7 / N
-    // still pins "ramped, not stepped".
-    assert!(max_step < 1.7 / N as f32, "ramp step {max_step} exceeds slope bound");
-    // And the ramp did reach the new pan.
-    assert!(stream[1][4 * N as usize - 1] > 0.99);
-}
-
 #[test]
 fn layout_panner_matches_layout_outputs() {
     for l in [SpeakerLayout::Stereo, SpeakerLayout::Quad, SpeakerLayout::Surround51, SpeakerLayout::Surround714] {
-        let n = MasterSpatialDecoderNode::output_channels_for_mode(&DecoderMode::Vbap { layout: l.clone() });
-        assert_eq!(layout_panner(&l).num_outputs(), n as usize);
+        assert_eq!(layout_panner(&l).num_outputs(), layout_positions(&l).len());
     }
 }
 
