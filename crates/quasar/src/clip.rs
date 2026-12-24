@@ -69,6 +69,13 @@ impl Clip {
         self.samples.len() * size_of::<i16>()
     }
 
+    /// All of one channel.
+    pub fn channel(&self, channel: usize) -> Vec<f32> {
+        let mut samples = vec![0.0; self.frames];
+        self.read(channel, 0, false, &mut samples);
+        samples
+    }
+
     /// Where frame `at` of the sound is kept, and how many follow it there.
     fn place(&self, at: usize, looping: bool) -> (usize, usize) {
         let Seam { end, start } = self.seam;
