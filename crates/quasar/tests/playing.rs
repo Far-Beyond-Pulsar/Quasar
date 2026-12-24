@@ -4,8 +4,8 @@ use std::io::Cursor;
 use std::sync::Arc;
 
 use quasar_audio::{
-    BLOCK, Clip, Mixer, MixerHandle, Output, Placed, RATE, Sound, SoundReader, Start, StreamFeeder,
-    StreamStep, Voice, VoiceControl, stream,
+    BLOCK, Clip, Feed, Mixer, MixerHandle, Output, Placed, RATE, Sound, SoundReader, Start,
+    StreamFeeder, StreamStep, Voice, VoiceControl, stream,
 };
 
 /// Seconds of a constant level: what is heard is the gain.
@@ -338,6 +338,33 @@ fn a_stream_that_runs_dry_goes_on_from_where_it_was() {
     fill(&mut feeder);
     listen(&mut mixer, 10);
     assert!(playing.is_mixed() && playing.seconds() > stuck);
+}
+
+#[test]
+fn a_stream_that_runs_dry_fades_out_and_in_again() {
+    for pitch in [1.0, 0.7, 1.9] {
+        for shared in [false, true] {
+            let (mut mixer, handle) = Mixer::new(4);
+            let (sound, mut feeder) = long_sound(4, true);
+            let playing = VoiceControl::new(Placed::centred(1.0), pitch, 1.0);
+            if shared {
+                let voices = vec![(Arc::clone(&playing), looping())];
+                handle.play_feed(Feed::new(sound, 1, voices));
+            } else {
+                handle.play(Voice::new(Arc::clone(&playing), sound, looping()));
+            }
+            fill(&mut feeder);
+            let mut heard = listen(&mut mixer, 200);
+            assert_eq!(heard.last(), Some(&0.0), "it ran dry");
+            fill(&mut feeder);
+            heard.extend(listen(&mut mixer, 10));
+            assert!(heard.last() > Some(&0.45), "and goes on");
+            // The sound is a level of 0.5, faded over a block at the fastest;
+            // it starts at once.
+            let step = largest_step(&heard[BLOCK..]);
+            assert!(step < 1.1 * 0.5 / BLOCK as f32, "{pitch} {shared}: {step}");
+        }
+    }
 }
 
 #[test]

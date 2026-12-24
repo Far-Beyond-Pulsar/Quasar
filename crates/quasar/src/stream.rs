@@ -193,6 +193,14 @@ impl StreamReader {
         self.open[0].as_ref().is_none_or(|p| p.start <= from)
     }
 
+    /// Whether the frames up to `to` are here or waiting to be taken, after
+    /// those that were [reached](Self::reach) last.
+    pub(crate) fn holds(&self, to: u64) -> bool {
+        let last = self.open.iter().flatten().last();
+        last.is_some_and(|piece| piece.end() >= to || piece.frames < PIECE)
+            || !self.pieces.is_empty()
+    }
+
     /// Copy one channel's frames from `start` into `out`; those before the
     /// sound and after its end are silence.
     pub(crate) fn copy(&self, channel: usize, start: i64, out: &mut [f32]) {

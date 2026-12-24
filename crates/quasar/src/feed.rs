@@ -94,6 +94,12 @@ impl Feed {
         self.over
     }
 
+    /// Whether the last block is the last there is for now
+    /// ([`Reel::runs_dry`]).
+    pub(crate) fn runs_dry(&self) -> bool {
+        self.reel.runs_dry()
+    }
+
     /// Go on for a block, as far as it is wanted.
     pub(crate) fn play(&mut self, scratch: &mut [f32; READ]) {
         let wanted = std::mem::take(&mut self.wanted);
