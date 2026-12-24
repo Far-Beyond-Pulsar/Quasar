@@ -17,6 +17,9 @@ const MOST_BENDS: u32 = 64;
 const MOST_BEAMS: usize = 100_000;
 /// A bend less than this, in radians, is none.
 const STRAIGHT: f32 = 0.01;
+/// How many ways from one corner to what is seen through an opening are
+/// followed: over what is in between, and under it.
+const SAME: usize = 2;
 /// Metres that a decibel lost in a shut door counts for as sound looks for
 /// its way: it goes around by another door if that is not much further.
 const DETOUR: f32 = 1.0;
@@ -262,6 +265,8 @@ impl Heard {
 struct Known {
     corners: HashMap<Corner, f32>,
     doors: Vec<Reached>,
+    /// The beams through each door, of the last root that saw it.
+    beams: Vec<Vec<u32>>,
 }
 
 /// Every way sound comes to one place.
@@ -314,6 +319,7 @@ impl Search {
         let mut known = Known {
             corners: HashMap::new(),
             doors: vec![Reached::NOT; map.doors.len()],
+            beams: vec![Vec::new(); map.doors.len()],
         };
         search.spread(map, root, room, None, &mut known, &mut next);
         while let Some(Next {
@@ -401,6 +407,19 @@ impl Search {
                     continue;
                 }
                 let level = beam.level && (door.low..=door.high).contains(&root.height);
+                // Rooms give a little, so one can reach over another, and a
+                // way could lead around through both for ever.
+                let before = &mut known.beams[door_id as usize];
+                before.retain(|beam| self.beams[*beam as usize].root == id);
+                let sees_all = |sides| seen.sides.iter().all(|side| is_between(sides, *side));
+                let as_good = before.iter().filter(|beam| {
+                    let beam = &self.beams[**beam as usize];
+                    beam.sides.is_none_or(sees_all) && beam.level >= level && beam.shut <= shut
+                });
+                if as_good.count() >= if level { 1 } else { SAME } {
+                    continue;
+                }
+                before.push(self.beams.len() as u32);
                 if level {
                     reached.add(&root, far, &door.ends, &seen.part);
                 }
