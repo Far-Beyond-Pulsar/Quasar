@@ -37,7 +37,7 @@ whole example).
 ## Sounds that no file has
 
 `made::Strike` and `made::Step` make the sound of two things that meet and of a foot on the ground, from what they are
-made of, their size and weight, and how fast they meet. Each takes 1 to 8 ms, so make them where files are read; what
+made of, their size and weight, and how fast they meet. Each takes up to 10 ms, so make them where files are read; what
 comes out is a `Clip` like any file's. To listen to all of them:
 
 ```
