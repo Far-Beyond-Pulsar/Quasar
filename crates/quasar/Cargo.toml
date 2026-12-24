@@ -2,7 +2,8 @@
 name = "quasar-audio"
 version.workspace = true
 edition = "2024"
-license.workspace = true
+# The measured head in `head/` is under Apache-2.0.
+license = "MPL-2.0 AND Apache-2.0"
 authors.workspace = true
 description = "Quasar's playback engine: decoding, streaming, voices, buses and the mix for speakers and headphones, with no device and no thread of its own"
 
