@@ -27,7 +27,11 @@ pub(crate) struct Reel {
     /// Frames of the sound played; a loop counts on. Below 0 it has yet to
     /// begin, and at minus infinity nobody knows when it will.
     position: f64,
+    /// Where it begins to be heard.
+    first: f64,
     leader: Option<Box<Leader>>,
+    /// The pitch of the next block.
+    pace: f32,
     /// Frames of the sound to a frame of the mix, at the last block's end.
     step: f64,
     begun: bool,
@@ -36,7 +40,7 @@ pub(crate) struct Reel {
     dry: bool,
 }
 
-/// What a sound that starts after another one waits for.
+/// What a sound that starts after another one waits for, or goes along with.
 struct Leader {
     /// Kept as long as the reel: the mixer's thread frees nothing.
     control: Arc<VoiceControl>,
@@ -44,6 +48,8 @@ struct Leader {
     at: f64,
     /// Where the reel is then.
     from: f64,
+    /// It stays where the leader is, and does not only start there.
+    stays: bool,
 }
 
 /// The frames of a block, to be copied channel by channel.
@@ -60,14 +66,18 @@ impl Reel {
         if from > 0.0
             && let Sound::Stream(stream) = &mut sound
         {
-            // Its first read then says where to decode from.
+            // It is decoded from there, not from its start.
             stream.suspend();
+            stream.reach((from * f64::from(RATE)).round() as i64, 1);
         }
+        let position = (from * f64::from(RATE)).round();
         Self {
             sound,
             looping,
-            position: (from * f64::from(RATE)).round(),
+            position,
+            first: position.max(0.0),
             leader: None,
+            pace: 1.0,
             step: 1.0,
             begun: false,
             dry: false,
@@ -78,37 +88,66 @@ impl Reel {
         self.position
     }
 
-    /// Count from where `leader` is `at` seconds into its sound.
-    pub(crate) fn follow(&mut self, leader: Arc<VoiceControl>, at: f64) {
+    /// [`position`](Self::position) as the game is told it: below 0 while it
+    /// has yet to begin, wherever that is.
+    pub(crate) fn place(&self) -> f64 {
+        if self.position < self.first {
+            self.position - self.first
+        } else {
+            self.position
+        }
+    }
+
+    pub(crate) fn first(&self) -> f64 {
+        self.first
+    }
+
+    pub(crate) fn pace(&self) -> f32 {
+        self.pace
+    }
+
+    /// Count from where `leader` is `at` seconds into its sound, and go where
+    /// that goes if this `stays` with it.
+    pub(crate) fn follow(&mut self, leader: Arc<VoiceControl>, at: f64, stays: bool) {
         self.leader = Some(Box::new(Leader {
             control: leader,
-            at: at * f64::from(RATE),
-            from: self.position.min(0.0),
+            at: (at * f64::from(RATE)).round(),
+            from: self.position,
+            stays,
         }));
         self.position = f64::NEG_INFINITY;
     }
 
-    /// Whether some of the sound is in the next block. Asked before any voice
-    /// has played its part of that.
+    /// Whether some of the sound is in the next block, which is played at
+    /// `pitch` if it goes by itself. Asked before any voice has played its part
+    /// of that.
     pub(crate) fn is_due(&mut self, pitch: f32) -> bool {
-        if self.position == f64::NEG_INFINITY
-            && let Some(Leader { control, at, from }) = self.leader.as_deref()
-        {
-            let left = if control.is_finished() {
-                0.0
-            } else {
-                (at - control.position()) / f64::from(control.pitch())
-            };
-            if left < BLOCK as f64 {
-                self.position = from - left.max(0.0).round() * f64::from(pitch);
+        self.pace = pitch;
+        if let Some(leader) = self.leader.as_deref() {
+            let Leader {
+                control, at, from, ..
+            } = leader;
+            let is_over = control.is_finished();
+            if leader.stays && !is_over {
+                self.pace = control.pace();
+                self.position = from + (control.position() - at);
+            } else if self.position == f64::NEG_INFINITY {
+                let left = if is_over {
+                    0.0
+                } else {
+                    (at - control.position()) / f64::from(control.pace())
+                };
+                if left < BLOCK as f64 {
+                    self.position = from - left.max(0.0).round() * f64::from(pitch);
+                }
             }
         }
-        self.position + BLOCK as f64 * f64::from(pitch) > 0.0
+        self.position + BLOCK as f64 * f64::from(self.pace) > self.first
     }
 
     /// Let a block pass in which it does not begin.
-    pub(crate) fn wait(&mut self, pitch: f32) {
-        self.position += BLOCK as f64 * f64::from(pitch);
+    pub(crate) fn wait(&mut self) {
+        self.position += BLOCK as f64 * f64::from(self.pace);
     }
 
     pub(crate) fn channels(&self) -> usize {
@@ -136,9 +175,10 @@ impl Reel {
         }
     }
 
-    /// Where a block at `pitch` ends, and what each of its frames adds to the
+    /// Where a block ends, and what each of its frames adds to the
     /// step: the speed goes evenly from the last block's to the new one.
-    fn ahead(&mut self, pitch: f32) -> (f64, f64) {
+    fn ahead(&mut self) -> (f64, f64) {
+        let pitch = self.pace;
         if !self.begun {
             // The first block has nothing to come from.
             self.step = f64::from(pitch);
@@ -150,14 +190,14 @@ impl Reel {
     }
 
     /// Go on for a block that nobody hears.
-    pub(crate) fn pass(&mut self, pitch: f32) {
-        let (end, _) = self.ahead(pitch);
+    pub(crate) fn pass(&mut self) {
+        let (end, _) = self.ahead();
         if let Sound::Stream(stream) = &mut self.sound {
             stream.suspend();
         }
         self.dry = false;
         self.begun = true;
-        self.step = f64::from(pitch);
+        self.step = f64::from(self.pace);
         self.position = end;
     }
 
@@ -165,12 +205,12 @@ impl Reel {
     /// not decoded yet. A sound that has not begun then waits for its first
     /// frame, and one that ran dry while it `was_heard` waits where it is; one
     /// heard again goes on until it catches up.
-    pub(crate) fn play(&mut self, pitch: f32, was_heard: bool) -> Option<Turn> {
+    pub(crate) fn play(&mut self, was_heard: bool) -> Option<Turn> {
         if matches!(self.sound, Sound::Silence(_)) {
-            self.pass(pitch);
+            self.pass();
             return None;
         }
-        let (end, bend) = self.ahead(pitch);
+        let (end, bend) = self.ahead();
         let whole = self.position.floor();
         let turn = if bend == 0.0 && self.step == 1.0 && self.position == whole {
             Turn {
@@ -188,12 +228,16 @@ impl Reel {
                 path: Some(Path::new(offset, self.step, bend, count)),
             }
         };
+        let from = turn.first.max(self.first as i64);
         if let Sound::Stream(stream) = &mut self.sound
-            && !stream.reach(turn.first, turn.count)
+            && !stream.reach(
+                from,
+                (turn.first + turn.count as i64 - from).max(1) as usize,
+            )
         {
             self.dry |= was_heard;
             if self.begun {
-                self.step = f64::from(pitch);
+                self.step = f64::from(self.pace);
                 if !self.dry {
                     self.position = end;
                 }
@@ -201,7 +245,7 @@ impl Reel {
             return None;
         }
         self.begun = true;
-        self.step = f64::from(pitch);
+        self.step = f64::from(self.pace);
         self.position = end;
         self.dry = !self.at_end() && !self.has_next();
         Some(turn)
@@ -233,16 +277,17 @@ impl Reel {
         out: &mut [f32; BLOCK],
         scratch: &mut [f32; READ],
     ) {
-        let read = |out: &mut [f32]| match &self.sound {
-            Sound::Clip(clip) => {
-                // A loop comes round to its end, but not before its start.
-                let before = turn.first.min(0).unsigned_abs() as usize;
-                let (silent, out) = out.split_at_mut(before.min(out.len()));
-                silent.fill(0.0);
-                clip.read(channel, turn.first.max(0), self.looping, out);
+        let read = |out: &mut [f32]| {
+            // A loop comes round to its end, but not before its start.
+            let first = turn.first.max(self.first as i64);
+            let before = (first - turn.first) as usize;
+            let (silent, out) = out.split_at_mut(before.min(out.len()));
+            silent.fill(0.0);
+            match &self.sound {
+                Sound::Clip(clip) => clip.read(channel, first, self.looping, out),
+                Sound::Stream(stream) => stream.copy(channel, first, out),
+                Sound::Silence(_) => out.fill(0.0),
             }
-            Sound::Stream(stream) => stream.copy(channel, turn.first, out),
-            Sound::Silence(_) => out.fill(0.0),
         };
         match &turn.path {
             None => read(out),

@@ -4,8 +4,8 @@ use std::io::Cursor;
 use std::sync::Arc;
 
 use quasar_audio::{
-    BLOCK, Clip, Feed, Mixer, MixerHandle, Placed, RATE, Sound, SoundReader, Start, StreamStep,
-    Voice, VoiceControl, stream,
+    BLOCK, Clip, Fade, Feed, Mixer, MixerHandle, Placed, RATE, Sound, SoundReader, Start,
+    StreamStep, Voice, VoiceControl, stream,
 };
 
 fn tone(frames: std::ops::Range<usize>) -> Vec<f32> {
@@ -209,4 +209,152 @@ fn a_batch_starts_as_a_whole() {
     drop(batch);
     mixer.block();
     assert!(layers.iter().all(|layer| layer.is_mixed()));
+}
+
+/// A clock that nobody hears, and what goes along with it.
+fn clock(pitch: f32) -> (Arc<VoiceControl>, Voice) {
+    let control = VoiceControl::new(Placed::centred(0.0), pitch, 1.0);
+    let voice = Voice::new(
+        Arc::clone(&control),
+        Sound::Silence(u64::MAX),
+        Start::default(),
+    );
+    (control, voice)
+}
+
+#[test]
+fn sounds_along_a_clock_begin_and_end_to_the_sample() {
+    const FIRST: usize = 700;
+    const NEXT: usize = 5555;
+    let whole = clip(&tone(0..12_000));
+    let plain = heard(50, |handle| {
+        handle.play(voice(&control(1.0), &whole, 0.0));
+    });
+    // The second is the first from further on, with another start.
+    let joined = heard(50, |handle| {
+        let (clock, ticks) = clock(1.0);
+        handle.play(ticks);
+        let first = voice(&control(1.0), &clip(&tone(0..NEXT)), 0.0);
+        handle.play(first.along(Arc::clone(&clock), seconds(FIRST)));
+        let second = voice(&control(1.0), &whole, seconds(NEXT));
+        handle.play(second.along(clock, seconds(FIRST + NEXT)));
+    });
+    assert!(joined[..FIRST].iter().all(|s| s.abs() < 1e-3));
+    same(&joined[FIRST..], &plain, 1e-3);
+}
+
+#[test]
+fn a_fade_hands_over_from_one_to_the_other_at_a_sample() {
+    const AT: usize = 4321;
+    let wave = clip(&[0.5; 20_000]);
+    let all = heard(60, |handle| {
+        let fade = |control: &VoiceControl, to, ends| {
+            control.fade(Fade {
+                to,
+                seconds: 0.0,
+                at: Some(seconds(AT)),
+                ends,
+            });
+        };
+        let (out, silent) = (control(1.0), control(1.0));
+        fade(&out, 0.0, true);
+        fade(&silent, 1.0, false);
+        handle.play(voice(&out, &wave, 0.0));
+        let start = Start {
+            level: 0.0,
+            ..Start::default()
+        };
+        handle.play(Voice::new(silent, Sound::Clip(Arc::clone(&wave)), start));
+    });
+    let one = all[AT - 10];
+    assert!(all[600..AT].iter().all(|s| (s - one).abs() < 1e-3));
+    // Two of the same wave are louder together, halfway.
+    let most = all[AT..AT + 1200].iter().fold(0.0f32, |a, b| a.max(*b));
+    assert!((most / one - 2.0f32.sqrt()).abs() < 0.02, "{most} {one}");
+    assert!(
+        all[AT + 1200..15_000]
+            .iter()
+            .all(|s| (s - one).abs() < 1e-3)
+    );
+}
+
+#[test]
+fn what_goes_along_takes_the_clocks_pitch_and_never_drifts() {
+    let (mut mixer, handle) = Mixer::new(8);
+    let (clock, ticks) = clock(1.0);
+    handle.play(ticks);
+    let wave = clip(&tone(0..400_000));
+    let layers = [control(1.0), control(1.0)];
+    for (at, layer) in layers.iter().enumerate() {
+        let at = 0.1 + 0.05 * at as f64;
+        handle.play(voice(layer, &wave, 0.0).along(Arc::clone(&clock), at));
+    }
+    for block in 0..900 {
+        clock.set_pitch(0.8 + (block % 50) as f32 * 0.01);
+        mixer.block();
+        if block > 100 {
+            let off = layers.each_ref().map(|l| clock.seconds() - l.seconds());
+            assert!((off[0] - 0.1).abs() < 1e-6 && (off[1] - 0.15).abs() < 1e-6);
+        }
+    }
+}
+
+/// A file that is read too slowly is heard again where it would be.
+#[test]
+fn a_layer_that_was_not_read_in_time_misses_some_and_stays_in_time() {
+    let ramp: Vec<f32> = (0..200_000).map(|i| i as f32 / 200_000.0).collect();
+    let file = wav(&ramp);
+    let (reader, mut feeder) = stream(false, move || {
+        SoundReader::open(Cursor::new(file.clone()), Some("wav"))
+    });
+    let along = |handle: &MixerHandle, sound: Sound| {
+        let (clock, ticks) = clock(1.0);
+        handle.play(ticks);
+        let voice = Voice::new(control(1.0), sound, Start::default());
+        handle.play(voice.along(clock, seconds(1000)));
+    };
+    let whole = heard(700, |handle| along(handle, Sound::Clip(clip(&ramp))));
+    let (mut mixer, handle) = Mixer::new(8);
+    along(&handle, Sound::Stream(reader));
+    for (block, whole) in whole.chunks(BLOCK).enumerate() {
+        let is_slow = (100..400).contains(&block);
+        while !is_slow && matches!(feeder.feed(), Ok(StreamStep::Fed)) {}
+        let heard = mixer.block()[0].to_vec();
+        if !(100..=420).contains(&block) {
+            same(&heard, whole, 1e-3);
+        } else if block == 390 {
+            same(&heard, &[0.0; BLOCK], 1e-6);
+        }
+    }
+}
+
+#[test]
+fn a_silent_layer_takes_no_ones_place_and_is_there_when_it_is_wanted() {
+    let (mut mixer, handle) = Mixer::new(8);
+    handle.set_most_heard(1);
+    let wave = clip(&[0.5; 3 * RATE as usize]);
+    let layer = control(1.0);
+    let start = Start {
+        level: 0.0,
+        ..Start::default()
+    };
+    handle.play(Voice::new(
+        Arc::clone(&layer),
+        Sound::Clip(Arc::clone(&wave)),
+        start,
+    ));
+    let quiet = VoiceControl::new(Placed::centred(0.1), 1.0, 1.0);
+    handle.play(voice(&quiet, &wave, 0.0));
+    mixer.block();
+    assert!(quiet.is_mixed() && !layer.is_mixed());
+    layer.fade(Fade {
+        to: 1.0,
+        seconds: 0.0,
+        at: Some(1.0),
+        ends: false,
+    });
+    while layer.seconds() < 0.95 {
+        mixer.block();
+    }
+    assert!(layer.is_mixed());
 }

@@ -4,6 +4,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
+use crate::fade::{Fade, FadeControl, Level};
 use crate::feed::{Feed, Tap, Tapped};
 use crate::reel::{READ, Reel, Sound};
 use crate::room::{Air, AirControl, Muffle, Room};
@@ -33,6 +34,9 @@ pub struct VoiceControl {
     air: AirControl,
     thrown: ThrownControl,
     pitch: AtomicU32,
+    /// The pitch the next block is played at: those that follow the sound
+    /// have to take the same as it does.
+    pace: AtomicU32,
     priority: AtomicU32,
     /// The bus it plays into, by its id.
     bus: AtomicU32,
@@ -40,6 +44,7 @@ pub struct VoiceControl {
     channel: AtomicU32,
     /// Voices that hear the same reading of the sound; 0 when it has its own.
     company: AtomicU32,
+    fade: FadeControl,
     /// Seconds the end fades over.
     stop_fade: AtomicU32,
     stopping: AtomicBool,
@@ -57,10 +62,12 @@ impl VoiceControl {
             air: AirControl::default(),
             thrown: ThrownControl::default(),
             pitch: AtomicU32::new(pitch.to_bits()),
+            pace: AtomicU32::new(pitch.to_bits()),
             priority: AtomicU32::new(priority.to_bits()),
             bus: AtomicU32::new(0),
             channel: AtomicU32::new(0),
             company: AtomicU32::new(0),
+            fade: FadeControl::default(),
             stop_fade: AtomicU32::new(0),
             stopping: AtomicBool::new(false),
             finished: AtomicBool::new(false),
@@ -119,6 +126,15 @@ impl VoiceControl {
         }
     }
 
+    pub(crate) fn pace(&self) -> f32 {
+        load(&self.pace)
+    }
+
+    /// Play the next block at the pitch that is wanted now.
+    pub(crate) fn keep_pace(&self) {
+        store(&self.pace, self.pitch());
+    }
+
     /// How many times as loud as it is the sound counts when more sounds are
     /// audible than are mixed.
     pub fn set_priority(&self, priority: f32) {
@@ -168,6 +184,16 @@ impl VoiceControl {
         if score.is_finite() { score } else { 0.0 }
     }
 
+    /// Get louder or quieter than where it is placed makes it, at once or once
+    /// the sound is at an exact place. It goes there from what it is then.
+    ///
+    /// The last one that was asked for counts: one that has yet to begin does
+    /// not happen. Ask from one thread at a time. Nothing comes after a
+    /// [`stop`](Self::stop).
+    pub fn fade(&self, fade: Fade) {
+        self.fade.set(fade);
+    }
+
     /// End, fading out over `seconds` (or as long as it takes not to click).
     pub fn stop(&self, seconds: f32) {
         store(&self.stop_fade, seconds);
@@ -215,12 +241,15 @@ impl VoiceControl {
 }
 
 /// How a sound starts.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Start {
     pub looping: bool,
     /// Both channels of a stereo sound mixed to one, for a sound that has a
     /// place: its own left and right are not the listener's.
     pub mono: bool,
+    /// How loud it starts, times where it is placed, until it is told to
+    /// [`fade`](VoiceControl::fade).
+    pub level: f32,
     /// Seconds to fade in.
     pub fade_in: f32,
     /// Seconds into the sound to start at. Below 0 it starts so much later,
@@ -228,9 +257,21 @@ pub struct Start {
     pub from: f64,
 }
 
+impl Default for Start {
+    fn default() -> Self {
+        Self {
+            looping: false,
+            mono: false,
+            level: 1.0,
+            fade_in: 0.0,
+            from: 0.0,
+        }
+    }
+}
+
 /// Seconds a change of level takes when no fade is asked for: long enough
 /// not to click, short enough to follow a turning head.
-const RAMP: f32 = 0.012;
+pub(crate) const RAMP: f32 = 0.012;
 
 /// The largest change of level per block for a full swing over `seconds`.
 pub(crate) fn per_block(seconds: f32) -> f32 {
@@ -278,6 +319,7 @@ pub struct Voice {
     pub(crate) control: Arc<VoiceControl>,
     source: Source,
     start: Start,
+    level: Level,
     now: Moment,
     muffle: Muffle,
     trail: Trail,
@@ -299,21 +341,15 @@ struct Moment {
     to: [f32; 3],
     spot: Spot,
     air: Air,
-    /// The fade in, and the fade out at a stop.
-    fade: f32,
     /// Fades as the voice is heard or no more.
     heard: f32,
 }
 
 impl Moment {
-    fn loudness(&self) -> f32 {
-        self.fade * self.heard
-    }
-
     fn aim(&self) -> Aim<'_> {
         Aim {
             spot: &self.spot,
-            level: self.level * self.loudness(),
+            level: self.level * self.heard,
         }
     }
 }
@@ -351,13 +387,12 @@ impl Voice {
 
     fn with(control: Arc<VoiceControl>, source: Source, start: Start) -> Self {
         Self {
+            level: Level::new(start.level, start.fade_in),
             now: Moment {
                 level: 0.0,
                 to: [0.0; 3],
                 spot: Spot::default(),
                 air: Air::CLEAR,
-                // A plain start begins at its level: its attack is the sound's.
-                fade: if start.fade_in > RAMP { 0.0 } else { 1.0 },
                 heard: 0.0,
             },
             muffle: Muffle::default(),
@@ -374,19 +409,44 @@ impl Voice {
 
     /// Start when `leader` is `at` seconds into its own sound (a loop counts
     /// on), or once it has ended: what follows its last sample does so without
-    /// a gap. [`Start::from`] counts from there, and is 0 or less.
+    /// a gap. [`Start::from`] counts from there.
     pub fn after(mut self, leader: Arc<VoiceControl>, at: f64) -> Self {
         if let Source::Own(reel) = &mut self.source {
-            reel.follow(leader, at);
+            reel.follow(leader, at, false);
         }
         self
     }
 
-    /// Look whether it begins, or goes on, in the next block.
-    pub(crate) fn look_ahead(&mut self) {
+    /// Start when `leader` is `at` seconds into its own sound, and stay in
+    /// time with it to the sample: this goes at its pitch, and where a file is
+    /// not read in time some of this is missed, not late. Several sounds that
+    /// go along with one leader are in time with each other so. After the
+    /// leader's end it goes on by itself.
+    ///
+    /// The leader may be [`Sound::Silence`] of any length: a clock.
+    pub fn along(mut self, leader: Arc<VoiceControl>, at: f64) -> Self {
         if let Source::Own(reel) = &mut self.source {
-            self.waits = !reel.is_due(self.control.pitch());
+            reel.follow(leader, at, true);
         }
+        self
+    }
+
+    /// Look whether it begins, or goes on, in the next block, `feed` being the
+    /// one it hears. Whether anything of it is to be heard then: it may have
+    /// faded out, too.
+    pub(crate) fn look_ahead(&mut self, feed: Option<&Feed>) -> bool {
+        self.level.look(&self.control.fade);
+        let position = match &mut self.source {
+            Source::Own(reel) => {
+                self.waits = !reel.is_due(self.control.pace());
+                reel.position()
+            }
+            Source::Feed(_) => {
+                self.waits = feed.is_some_and(|feed| feed.waits);
+                feed.map_or(0.0, Feed::position)
+            }
+        };
+        !self.waits && !self.level.is_silent(position)
     }
 
     /// The feed it hears, if it has no sound of its own.
@@ -432,10 +492,11 @@ impl Voice {
             .mixed
             .store(step == Step::Mixed, Ordering::Relaxed);
         let position = match &self.source {
-            Source::Own(reel) => reel.position(),
-            Source::Feed(_) => feed.map_or(0.0, Feed::position),
+            Source::Own(reel) => reel.place(),
+            Source::Feed(_) => feed.map_or(0.0, Feed::place),
         };
         self.control.set_position(position);
+        self.control.keep_pace();
         if step == Step::Ended {
             self.control.finish();
         }
@@ -453,7 +514,7 @@ impl Voice {
         let stopping = self.control.is_stopping();
         if self.waits && !stopping {
             if let Source::Own(reel) = &mut self.source {
-                reel.wait(self.control.pitch());
+                reel.wait();
             }
             return Step::Unheard;
         }
@@ -478,11 +539,6 @@ impl Voice {
             level: glide(from.level, placed.level),
             to: from.to,
             spot: from.spot,
-            fade: if stopping {
-                approach(from.fade, 0.0, per_block(load(&self.control.stop_fade)))
-            } else {
-                approach(from.fade, 1.0, per_block(self.start.fade_in))
-            },
             heard: approach(
                 from.heard,
                 if self.heard { 1.0 } else { 0.0 },
@@ -494,20 +550,34 @@ impl Voice {
             Source::Own(reel) => reel.at_end(),
             Source::Feed(_) => feed.is_none_or(Feed::is_over),
         };
-        if over || (stopping && (unheard || !self.begun || from.fade <= 0.0)) {
+        if over || self.level.has_ended() || (stopping && (unheard || !self.begun)) {
             return Step::Ended;
         }
+        if stopping {
+            self.level.stop(load(&self.control.stop_fade));
+        }
+        // A feed is at the block's end already.
+        let block = match &self.source {
+            Source::Own(reel) => Some((reel.position(), reel.first(), reel.pace())),
+            Source::Feed(_) => feed.map(|feed| (feed.began(), feed.first(), feed.pace())),
+        };
+        let (position, first, pace) = block.unwrap_or((0.0, 0.0, 1.0));
         if unheard {
+            self.level.play(position, first, pace);
             let ends = match &mut self.source {
                 Source::Own(reel) => {
-                    reel.pass(self.control.pitch());
+                    reel.pass();
                     reel.at_end()
                 }
                 Source::Feed(_) => feed.is_none_or(Feed::ends),
             };
             self.begun = true;
             self.now = Moment { heard: 0.0, ..to };
-            return if ends { Step::Ended } else { Step::Unheard };
+            return if ends || self.level.has_ended() {
+                Step::Ended
+            } else {
+                Step::Unheard
+            };
         }
 
         // Only now: it is not looked for while nobody hears the sound.
@@ -519,25 +589,23 @@ impl Voice {
         // The block as it is played, or nothing decoded here yet.
         let [left, right] = &mut scratch.ears;
         let played = match &mut self.source {
-            Source::Own(reel) => reel
-                .play(self.control.pitch(), from.heard > 0.0)
-                .map(|turn| {
-                    reel.copy(&turn, 0, left, &mut scratch.samples);
-                    let is_stereo = reel.channels() == 2;
-                    if is_stereo {
-                        reel.copy(&turn, 1, right, &mut scratch.samples);
+            Source::Own(reel) => reel.play(from.heard > 0.0).map(|turn| {
+                reel.copy(&turn, 0, left, &mut scratch.samples);
+                let is_stereo = reel.channels() == 2;
+                if is_stereo {
+                    reel.copy(&turn, 1, right, &mut scratch.samples);
+                }
+                if is_stereo && self.start.mono {
+                    for (l, r) in left.iter_mut().zip(&*right) {
+                        *l = 0.5 * (*l + r);
                     }
-                    if is_stereo && self.start.mono {
-                        for (l, r) in left.iter_mut().zip(&*right) {
-                            *l = 0.5 * (*l + r);
-                        }
-                    }
-                    (
-                        !is_stereo || self.start.mono,
-                        reel.at_end(),
-                        reel.runs_dry(),
-                    )
-                }),
+                }
+                (
+                    !is_stereo || self.start.mono,
+                    reel.at_end(),
+                    reel.runs_dry(),
+                )
+            }),
             Source::Feed(tap) => feed.filter(|feed| feed.has_played()).map(|feed| {
                 tap.hear(feed, [&mut *left, &mut *right], &mut scratch.tapped);
                 (tap.is_mono(), feed.ends(), feed.runs_dry())
@@ -545,12 +613,20 @@ impl Voice {
         };
         let Some((is_mono, ends, runs_dry)) = played else {
             if self.begun {
+                self.level.play(position, first, pace);
                 self.now = Moment { heard: 0.0, ..to };
             }
             return Step::Unheard;
         };
         if runs_dry {
             to.heard = 0.0;
+        }
+        let slope = self.level.play(position, first, pace);
+        if !slope.is_whole() {
+            slope.shape(left);
+            if !is_mono {
+                slope.shape(right);
+            }
         }
         let ramp = |start: f32, end: f32| {
             let slope = (end - start) / BLOCK as f32;
@@ -559,11 +635,11 @@ impl Voice {
         if is_mono {
             // Walls throw back what the sound is, whatever is on its own way.
             let of = (Arc::as_ptr(&self.control) as usize, self.bus);
-            let loudness = (from.loudness(), to.loudness());
+            let loudness = (from.heard, to.heard);
             let thrown = &self.control.thrown;
             around.walls.hear(of, thrown, left, loudness, !self.begun);
             self.muffle.play(left, from.air, to.air);
-            let sent = [&from, &to].map(|m| m.air.room * m.loudness() * around.bus);
+            let sent = [&from, &to].map(|m| m.air.room * m.heard * around.bus);
             if sent != [0.0; 2] {
                 let gain = ramp(sent[0], sent[1]);
                 for (i, (out, sample)) in around.room.sent.iter_mut().zip(&*left).enumerate() {
@@ -583,7 +659,7 @@ impl Voice {
         }
         self.begun = true;
         self.now = to;
-        if (stopping && to.fade <= 0.0) || ends {
+        if self.level.has_ended() || ends {
             Step::Ended
         } else {
             Step::Mixed
