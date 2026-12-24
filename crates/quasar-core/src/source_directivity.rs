@@ -34,11 +34,19 @@ pub const MIN_DIRECTIVITY_GAIN: f32 = 1e-3;
 /// `0..=1`) at emission angle `theta` with `cos_theta = cos(theta)` (clamped to `-1..=1`;
 /// non-finite reads as on-axis). Exactly [`Band8::splat`]`(1.0)` for `directivity <= 0`.
 pub fn pattern_band_gains(directivity: f32, cos_theta: f32) -> Band8 {
-    let d = if directivity.is_finite() { directivity.clamp(0.0, 1.0) } else { 0.0 };
+    let d = if directivity.is_finite() {
+        directivity.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
     if d <= 0.0 {
         return Band8::splat(1.0);
     }
-    let c = if cos_theta.is_finite() { cos_theta.clamp(-1.0, 1.0) } else { 1.0 };
+    let c = if cos_theta.is_finite() {
+        cos_theta.clamp(-1.0, 1.0)
+    } else {
+        1.0
+    };
     let p = (1.0 - 0.5 * d * (1.0 - c)).max(MIN_DIRECTIVITY_GAIN);
     let mut g = [0.0_f32; 8];
     for (b, out) in g.iter_mut().enumerate() {
@@ -51,7 +59,11 @@ pub fn pattern_band_gains(directivity: f32, cos_theta: f32) -> Band8 {
 /// an omnidirectional emitter of the same on-axis level). Uses the exact `d_omega = 2 pi d(cos)`
 /// measure with a 256-point midpoint rule over `cos theta`.
 pub fn diffuse_field_power(directivity: f32) -> Band8 {
-    let d = if directivity.is_finite() { directivity.clamp(0.0, 1.0) } else { 0.0 };
+    let d = if directivity.is_finite() {
+        directivity.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
     if d <= 0.0 {
         return Band8::splat(1.0);
     }

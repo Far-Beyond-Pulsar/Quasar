@@ -2,9 +2,8 @@
 pub const FREQ_BAND_COUNT: usize = 8;
 
 /// Centre frequencies (Hz) of the 8 standard octave bands.
-pub const FREQ_BAND_CENTRES: [f32; FREQ_BAND_COUNT] = [
-    62.5, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0,
-];
+pub const FREQ_BAND_CENTRES: [f32; FREQ_BAND_COUNT] =
+    [62.5, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0];
 
 /// Per-band acoustic values across all 8 octave bands.
 ///

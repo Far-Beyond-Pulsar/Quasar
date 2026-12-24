@@ -70,7 +70,13 @@ pub struct DbapConfig {
 
 impl Default for DbapConfig {
     fn default() -> Self {
-        Self { rolloff_db: DEFAULT_ROLLOFF_DB, blur: 0.0, weights: Vec::new(), source_radius: None, listener_offset: [0.0; 3] }
+        Self {
+            rolloff_db: DEFAULT_ROLLOFF_DB,
+            blur: 0.0,
+            weights: Vec::new(),
+            source_radius: None,
+            listener_offset: [0.0; 3],
+        }
     }
 }
 
@@ -89,7 +95,10 @@ impl std::fmt::Display for DbapError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             DbapError::NoSpeakers => write!(f, "the layout has no non-LFE speaker for DBAP"),
-            DbapError::BadWeights { given, expected } => write!(f, "{given} DBAP weights given, layout has {expected} outputs"),
+            DbapError::BadWeights { given, expected } => write!(
+                f,
+                "{given} DBAP weights given, layout has {expected} outputs"
+            ),
             DbapError::BadParameter(p) => write!(f, "DBAP parameter `{p}` is out of range"),
         }
     }
@@ -127,7 +136,10 @@ impl DbapPanner {
         }
         if !cfg.weights.is_empty() {
             if cfg.weights.len() != positions.len() {
-                return Err(DbapError::BadWeights { given: cfg.weights.len(), expected: positions.len() });
+                return Err(DbapError::BadWeights {
+                    given: cfg.weights.len(),
+                    expected: positions.len(),
+                });
             }
             if cfg.weights.iter().any(|w| !(w.is_finite() && *w >= 0.0)) {
                 return Err(DbapError::BadParameter("weights"));
@@ -148,7 +160,11 @@ impl DbapPanner {
         if slots.is_empty() || w2.iter().all(|&w| w == 0.0) {
             return Err(DbapError::NoSpeakers);
         }
-        let mean_r = pos.iter().map(|p| (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt()).sum::<f32>() / pos.len() as f32;
+        let mean_r = pos
+            .iter()
+            .map(|p| (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt())
+            .sum::<f32>()
+            / pos.len() as f32;
         let radius = match cfg.source_radius {
             Some(r) if r.is_finite() && r >= 0.0 => r,
             Some(_) => return Err(DbapError::BadParameter("source_radius")),
@@ -188,7 +204,11 @@ impl DbapPanner {
         // (the square root comes after normalisation, `v_i / sqrt(sum v^2)`).
         for k in 0..self.slots.len() {
             let s = self.pos[k];
-            let d2 = ((p[0] - s[0]).powi(2) + (p[1] - s[1]).powi(2) + (p[2] - s[2]).powi(2) + self.blur2).max(MIN_DISTANCE * MIN_DISTANCE);
+            let d2 = ((p[0] - s[0]).powi(2)
+                + (p[1] - s[1]).powi(2)
+                + (p[2] - s[2]).powi(2)
+                + self.blur2)
+                .max(MIN_DISTANCE * MIN_DISTANCE);
             // v_i = w_i / d^a  ->  v_i^2 = w_i^2 / (d^2)^a ; and v_i = sqrt of that.
             let v2 = self.w2[k] / d2.powf(2.0 * self.half_a);
             sum += v2;
@@ -271,12 +291,26 @@ mod tests {
             (12.0, 0.5, vec![1.0, 0.5, 2.0, 1.0, 0.25, 1.0, 1.0]),
             (6.0, 0.05, vec![0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]),
         ] {
-            let p = DbapPanner::new(&layout, &[], &DbapConfig { rolloff_db: rolloff, blur, weights, ..DbapConfig::default() }).unwrap();
+            let p = DbapPanner::new(
+                &layout,
+                &[],
+                &DbapConfig {
+                    rolloff_db: rolloff,
+                    blur,
+                    weights,
+                    ..DbapConfig::default()
+                },
+            )
+            .unwrap();
             let mut g = [0.0f32; 7];
             for _ in 0..2000 {
                 let src = [rnd() * 8.0 - 4.0, rnd() * 4.0 - 2.0, rnd() * 8.0 - 4.0];
                 p.gains_at(src, &mut g);
-                assert!((power(&g) - 1.0).abs() < 1e-5, "power {} at {src:?}", power(&g));
+                assert!(
+                    (power(&g) - 1.0).abs() < 1e-5,
+                    "power {} at {src:?}",
+                    power(&g)
+                );
                 assert!(g.iter().all(|v| *v >= 0.0 && v.is_finite()));
             }
         }
@@ -286,7 +320,15 @@ mod tests {
     fn gains_are_continuous_including_through_a_speaker_position() {
         let layout = ring(5, 2.0);
         for blur in [0.0, 0.3] {
-            let p = DbapPanner::new(&layout, &[], &DbapConfig { blur, ..DbapConfig::default() }).unwrap();
+            let p = DbapPanner::new(
+                &layout,
+                &[],
+                &DbapConfig {
+                    blur,
+                    ..DbapConfig::default()
+                },
+            )
+            .unwrap();
             let (mut prev, mut cur) = ([0.0f32; 5], [0.0f32; 5]);
             // Walk a line right through speaker 0 at (0, 0, -2) and out the other side.
             let steps = 4000;
@@ -316,7 +358,15 @@ mod tests {
     #[test]
     fn symmetric_layouts_give_symmetric_gains() {
         let layout = ring(8, 2.0);
-        let p = DbapPanner::new(&layout, &[], &DbapConfig { blur: 0.1, ..DbapConfig::default() }).unwrap();
+        let p = DbapPanner::new(
+            &layout,
+            &[],
+            &DbapConfig {
+                blur: 0.1,
+                ..DbapConfig::default()
+            },
+        )
+        .unwrap();
         // Source in the centre: all equal 1/sqrt(8).
         let mut g = [0.0f32; 8];
         p.gains_at([0.0, 0.0, 0.0], &mut g);
@@ -328,7 +378,12 @@ mod tests {
         p.gains_at([0.7, 0.3, -1.1], &mut a);
         p.gains_at([-0.7, 0.3, -1.1], &mut b);
         for i in 0..8 {
-            assert!((a[i] - b[(8 - i) % 8]).abs() < 1e-5, "{i}: {} vs {}", a[i], b[(8 - i) % 8]);
+            assert!(
+                (a[i] - b[(8 - i) % 8]).abs() < 1e-5,
+                "{i}: {} vs {}",
+                a[i],
+                b[(8 - i) % 8]
+            );
         }
         // Direction interface: azimuth +30 deg and -30 deg mirror too.
         p.gains(0.5, 0.0, &mut a);
@@ -354,7 +409,12 @@ mod tests {
         let q = DbapPanner::new(&five, &[], &DbapConfig::default()).unwrap();
         let mut h = [0.0f32; 5];
         q.gains(0.3, 0.1, &mut h);
-        let kept: Vec<f32> = g.iter().enumerate().filter(|(i, _)| *i != 3).map(|(_, v)| *v).collect();
+        let kept: Vec<f32> = g
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| *i != 3)
+            .map(|(_, v)| *v)
+            .collect();
         for (a, b) in kept.iter().zip(&h) {
             assert!((a - b).abs() < 1e-5);
         }
@@ -363,7 +423,10 @@ mod tests {
     #[test]
     fn weights_scale_shares_and_zero_mutes() {
         let layout = ring(4, 2.0);
-        let w = DbapConfig { weights: vec![2.0, 1.0, 1.0, 0.0], ..DbapConfig::default() };
+        let w = DbapConfig {
+            weights: vec![2.0, 1.0, 1.0, 0.0],
+            ..DbapConfig::default()
+        };
         let p = DbapPanner::new(&layout, &[], &w).unwrap();
         let mut g = [0.0f32; 4];
         p.gains_at([0.0, 0.0, 0.0], &mut g);
@@ -377,7 +440,16 @@ mod tests {
         let layout = ring(6, 2.0);
         let near = [0.0, 0.0, -1.5];
         let share = |rolloff: f32| {
-            let p = DbapPanner::new(&layout, &[], &DbapConfig { rolloff_db: rolloff, blur: 0.1, ..DbapConfig::default() }).unwrap();
+            let p = DbapPanner::new(
+                &layout,
+                &[],
+                &DbapConfig {
+                    rolloff_db: rolloff,
+                    blur: 0.1,
+                    ..DbapConfig::default()
+                },
+            )
+            .unwrap();
             let mut g = [0.0f32; 6];
             p.gains_at(near, &mut g);
             g[0] * g[0]
@@ -389,11 +461,32 @@ mod tests {
     fn bad_configurations_are_errors() {
         let layout = ring(4, 2.0);
         let mk = |c: DbapConfig| DbapPanner::new(&layout, &[], &c);
-        assert!(matches!(mk(DbapConfig { weights: vec![1.0; 3], ..Default::default() }), Err(DbapError::BadWeights { .. })));
-        assert!(mk(DbapConfig { weights: vec![1.0, -1.0, 1.0, 1.0], ..Default::default() }).is_err());
-        assert!(mk(DbapConfig { rolloff_db: 0.0, ..Default::default() }).is_err());
-        assert!(mk(DbapConfig { blur: f32::NAN, ..Default::default() }).is_err());
-        assert_eq!(DbapPanner::new(&layout, &[0, 1, 2, 3], &DbapConfig::default()).err(), Some(DbapError::NoSpeakers));
+        assert!(matches!(
+            mk(DbapConfig {
+                weights: vec![1.0; 3],
+                ..Default::default()
+            }),
+            Err(DbapError::BadWeights { .. })
+        ));
+        assert!(mk(DbapConfig {
+            weights: vec![1.0, -1.0, 1.0, 1.0],
+            ..Default::default()
+        })
+        .is_err());
+        assert!(mk(DbapConfig {
+            rolloff_db: 0.0,
+            ..Default::default()
+        })
+        .is_err());
+        assert!(mk(DbapConfig {
+            blur: f32::NAN,
+            ..Default::default()
+        })
+        .is_err());
+        assert_eq!(
+            DbapPanner::new(&layout, &[0, 1, 2, 3], &DbapConfig::default()).err(),
+            Some(DbapError::NoSpeakers)
+        );
         assert!(DbapPanner::new(&[], &[], &DbapConfig::default()).is_err());
     }
 
@@ -427,15 +520,29 @@ mod tests {
             [2.0, 0.0, 2.5],
         ];
         let listener = [1.0, 0.0, 0.0];
-        let dbap = DbapPanner::new(&layout, &[], &DbapConfig { rolloff_db: 6.0, blur: 0.2, listener_offset: listener, ..DbapConfig::default() }).unwrap();
+        let dbap = DbapPanner::new(
+            &layout,
+            &[],
+            &DbapConfig {
+                rolloff_db: 6.0,
+                blur: 0.2,
+                listener_offset: listener,
+                ..DbapConfig::default()
+            },
+        )
+        .unwrap();
         let vbap = VbapPanner::new(&layout, &[]);
         let (mut g, mut v) = ([0.0f32; 6], [0.0f32; 6]);
-        let (mut worst_dbap, mut worst_vbap, mut sum_dbap, mut sum_vbap, mut n) = (0.0f32, 0.0f32, 0.0f32, 0.0f32, 0);
+        let (mut worst_dbap, mut worst_vbap, mut sum_dbap, mut sum_vbap, mut n) =
+            (0.0f32, 0.0f32, 0.0f32, 0.0f32, 0);
         for k in 0..72 {
             let az = (k as f32 * 5.0 - 180.0).to_radians();
             dbap.gains(az, 0.0, &mut g);
             vbap.gains(az, 0.0, &mut v);
-            let (ed, ev) = (image_error_deg(&layout, &g, listener, az), image_error_deg(&layout, &v, listener, az));
+            let (ed, ev) = (
+                image_error_deg(&layout, &g, listener, az),
+                image_error_deg(&layout, &v, listener, az),
+            );
             worst_dbap = worst_dbap.max(ed);
             worst_vbap = worst_vbap.max(ev);
             sum_dbap += ed;
@@ -448,7 +555,14 @@ mod tests {
         );
         // Documented bound for this setup (measured values are printed above).
         assert!(worst_dbap < 25.0, "worst DBAP image error {worst_dbap}");
-        assert!(sum_dbap < sum_vbap, "DBAP (listener-aware) must beat direction-only VBAP off-centre");
-        assert!(sum_dbap / (n as f32) < 10.0, "mean DBAP image error {}", sum_dbap / n as f32);
+        assert!(
+            sum_dbap < sum_vbap,
+            "DBAP (listener-aware) must beat direction-only VBAP off-centre"
+        );
+        assert!(
+            sum_dbap / (n as f32) < 10.0,
+            "mean DBAP image error {}",
+            sum_dbap / n as f32
+        );
     }
 }

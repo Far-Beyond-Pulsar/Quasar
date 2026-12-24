@@ -5,7 +5,7 @@ mod level;
 use std::sync::Arc;
 
 use level::{Random, block, exact, map, rooms};
-use quasar_space::{Arrival, COLUMNS, Map, Search, Shut, Tile};
+use quasar_space::{Arrival, COLUMN, COLUMNS, Map, Search, Shut, Tile};
 
 /// Metres from the listener to the end of an arrival.
 fn length(arrival: &Arrival, listener: [f64; 3]) -> f64 {
@@ -114,6 +114,28 @@ fn sound_goes_over_a_wall_or_around_it_whichever_is_shorter() {
         "around the end: {around:?}"
     );
     assert!((around.from[1] - 1.6).abs() < 0.1, "{around:?}");
+}
+
+/// A plank that leans, half a metre thick and with nothing under it. The rooms
+/// under it reach a little into the one it stands in.
+#[test]
+fn a_search_does_not_go_in_circles_around_a_ramp() {
+    let slope = 20f64.to_radians();
+    let strips = (0..80).map(|i| {
+        let x = 11.25 + f64::from(i) * COLUMN;
+        let middle = 2.5 + (x + COLUMN / 2.0 - 16.0) * slope.tan();
+        let half = 0.25 / slope.cos();
+        let (min, max) = ([x, middle - half, 21.5], [x + COLUMN, middle + half, 26.5]);
+        block(min, max)
+    });
+    let map = map(&strips.collect::<Vec<_>>(), f64::INFINITY, 4);
+    for listener in [[16.0, 15.0, 52.0], [16.0, 1.7, 52.0], [3.0, 1.7, 3.0]] {
+        let search = Search::new(&map, Shut::default(), listener, 80.0);
+        let (_, beams) = search.size();
+        assert!(beams < 10_000, "{beams} beams from {listener:?}");
+        let under = search.arrival(&map, [19.0, 1.0, 24.0]).unwrap();
+        assert!(under.bends < 3, "{under:?}");
+    }
 }
 
 #[test]

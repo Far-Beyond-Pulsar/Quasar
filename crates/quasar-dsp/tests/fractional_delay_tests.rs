@@ -18,12 +18,27 @@ fn ramp_returns_exact_delayed_value() {
     let mut d = 0.0_f32;
     while d <= 100.0 {
         let got = dl.tap(d);
-        assert!((got - (199.0 - d)).abs() < 1e-3, "tap({d}) = {got}, expected {}", 199.0 - d);
+        assert!(
+            (got - (199.0 - d)).abs() < 1e-3,
+            "tap({d}) = {got}, expected {}",
+            199.0 - d
+        );
         d += 0.0625;
     }
     // The values quoted in the issue.
-    for (d, e) in [(3.0, 196.0), (3.25, 195.75), (3.5, 195.5), (3.75, 195.25), (3.99, 195.01), (4.0, 195.0)] {
-        assert!((dl.tap(d) - e).abs() < 1e-3, "tap({d}) = {}, expected {e}", dl.tap(d));
+    for (d, e) in [
+        (3.0, 196.0),
+        (3.25, 195.75),
+        (3.5, 195.5),
+        (3.75, 195.25),
+        (3.99, 195.01),
+        (4.0, 195.0),
+    ] {
+        assert!(
+            (dl.tap(d) - e).abs() < 1e-3,
+            "tap({d}) = {}, expected {e}",
+            dl.tap(d)
+        );
     }
 }
 
@@ -72,7 +87,10 @@ fn sine_fractional_delay_matches_analytic_phase() {
     // out ~ sin(ph - w*delay) = sin(ph)cos(wd) - cos(ph)sin(wd)
     let measured = (-c).atan2(s);
     let expected = w * delay as f64;
-    assert!((measured - expected).abs() < 0.01, "phase {measured} vs {expected} rad");
+    assert!(
+        (measured - expected).abs() < 0.01,
+        "phase {measured} vs {expected} rad"
+    );
 }
 
 /// Out-of-range and non-finite delays are clamped, never read out of bounds.

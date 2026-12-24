@@ -83,8 +83,16 @@ impl AudioBuffer {
         let n = self.num_samples as usize;
         let have = self.num_channels as usize;
         let (a, b) = self.data.split_at_mut(1);
-        let l = if have >= 1 { &mut a[0][..n] } else { &mut a[0][..0] };
-        let r = if have >= 2 { &mut b[0][..n] } else { &mut b[0][..0] };
+        let l = if have >= 1 {
+            &mut a[0][..n]
+        } else {
+            &mut a[0][..0]
+        };
+        let r = if have >= 2 {
+            &mut b[0][..n]
+        } else {
+            &mut b[0][..0]
+        };
         (l, r)
     }
 

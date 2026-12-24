@@ -43,10 +43,26 @@ pub fn air_absorption_db_per_m_at(
     humidity_percent: f32,
     pressure_kpa: f32,
 ) -> f32 {
-    let temp_c = if temp_c.is_nan() { 20.0 } else { temp_c.clamp(-20.0, 50.0) };
-    let hr = if humidity_percent.is_nan() { 50.0 } else { humidity_percent.clamp(0.0, 100.0) };
-    let pa_kpa = if pressure_kpa.is_nan() { REFERENCE_PRESSURE_KPA } else { pressure_kpa.clamp(50.0, 200.0) };
-    let f = if freq_hz.is_finite() { freq_hz.max(0.0) as f64 } else { 0.0 };
+    let temp_c = if temp_c.is_nan() {
+        20.0
+    } else {
+        temp_c.clamp(-20.0, 50.0)
+    };
+    let hr = if humidity_percent.is_nan() {
+        50.0
+    } else {
+        humidity_percent.clamp(0.0, 100.0)
+    };
+    let pa_kpa = if pressure_kpa.is_nan() {
+        REFERENCE_PRESSURE_KPA
+    } else {
+        pressure_kpa.clamp(50.0, 200.0)
+    };
+    let f = if freq_hz.is_finite() {
+        freq_hz.max(0.0) as f64
+    } else {
+        0.0
+    };
 
     let t = temp_c as f64 + 273.15;
     let t0 = 293.15_f64;
@@ -70,13 +86,21 @@ pub fn air_absorption_db_per_m_at(
                 * (0.01275 * (-2239.1 / t).exp() / (fr_o + f2 / fr_o)
                     + 0.1068 * (-3352.0 / t).exp() / (fr_n + f2 / fr_n)));
 
-    if alpha.is_finite() { alpha.max(0.0) as f32 } else { 0.0 }
+    if alpha.is_finite() {
+        alpha.max(0.0) as f32
+    } else {
+        0.0
+    }
 }
 
 /// Linear amplitude gain per octave band after `distance_m` metres of air:
 /// `10^(-alpha(f_band) * distance / 20)`, in `(0, 1]`.
 pub fn air_absorption_gain(distance_m: f32, temp_c: f32, humidity_percent: f32) -> Band8 {
-    let d = if distance_m.is_finite() { distance_m.max(0.0) } else { 0.0 };
+    let d = if distance_m.is_finite() {
+        distance_m.max(0.0)
+    } else {
+        0.0
+    };
     let mut v = [1.0_f32; 8];
     for (i, g) in v.iter_mut().enumerate() {
         let alpha = air_absorption_db_per_m(FREQ_BAND_CENTRES[i], temp_c, humidity_percent);

@@ -91,7 +91,11 @@ fn is_prime(n: usize) -> bool {
 /// lengths scaled by `fs / 48000`, each moved up to the nearest prime not already used.
 /// Distinct primes are pairwise coprime. API / construction time only.
 pub fn fdn_delay_lengths(sample_rate: f32) -> [usize; FDN_LINES] {
-    let scale = if sample_rate.is_finite() && sample_rate > 8000.0 { sample_rate / 48_000.0 } else { 1.0 };
+    let scale = if sample_rate.is_finite() && sample_rate > 8000.0 {
+        sample_rate / 48_000.0
+    } else {
+        1.0
+    };
     let mut out = [0usize; FDN_LINES];
     for (i, &base) in BASE_LENGTHS_48K.iter().enumerate() {
         let mut n = ((base as f32 * scale).round() as usize).max(8);
@@ -106,7 +110,11 @@ pub fn fdn_delay_lengths(sample_rate: f32) -> [usize; FDN_LINES] {
 /// Entry `i` of Walsh-Hadamard row `row`: `+-1`.
 #[inline]
 fn hadamard(row: usize, i: usize) -> f32 {
-    if (row & i).count_ones() % 2 == 0 { 1.0 } else { -1.0 }
+    if (row & i).count_ones() % 2 == 0 {
+        1.0
+    } else {
+        -1.0
+    }
 }
 
 /// In-place 32-point fast Walsh-Hadamard transform over the ROWS of a `[32][c]` array
@@ -188,7 +196,11 @@ pub struct FdnReverbNode {
 impl FdnReverbNode {
     /// Create a new FDN reverb for signals of `sample_rate`.
     pub fn new(sample_rate: f32) -> Self {
-        let sr = if sample_rate.is_finite() && sample_rate > 8000.0 { sample_rate } else { 48_000.0 };
+        let sr = if sample_rate.is_finite() && sample_rate > 8000.0 {
+            sample_rate
+        } else {
+            48_000.0
+        };
         let lens = fdn_delay_lengths(sr);
         let mut off = [0usize; FDN_LINES];
         let mut total = 0;
@@ -275,7 +287,11 @@ impl FdnReverbNode {
     pub fn set_t60(&mut self, t60: &Band8) {
         let mut t = t60.0;
         for v in t.iter_mut() {
-            *v = if v.is_finite() { v.clamp(0.05, 100.0) } else { 2.0 };
+            *v = if v.is_finite() {
+                v.clamp(0.05, 100.0)
+            } else {
+                2.0
+            };
         }
         self.t60 = Band8::new(t);
         let t_low = (t[0] + t[1] + t[2]) / 3.0;
@@ -311,7 +327,11 @@ impl FdnReverbNode {
 
     /// Set pre-delay in seconds (rounded to whole samples, at most 0.1 s).
     pub fn set_pre_delay(&mut self, delay_secs: f32) {
-        let n = if delay_secs.is_finite() { (delay_secs.max(0.0) * self.sample_rate).round() as usize } else { 0 };
+        let n = if delay_secs.is_finite() {
+            (delay_secs.max(0.0) * self.sample_rate).round() as usize
+        } else {
+            0
+        };
         self.pre_len = n.min(self.max_pre);
         self.pre_pos = 0;
         for v in self.pre.iter_mut() {
@@ -431,7 +451,8 @@ impl FdnReverbNode {
                     for j in 0..c {
                         let t = (j0 + j + 1) as f32 * inv_n;
                         let w = (self.owr + j) & self.omask;
-                        hist[w] = row[j] * norm * (self.out_cur + (self.out_tgt - self.out_cur) * t);
+                        hist[w] =
+                            row[j] * norm * (self.out_cur + (self.out_tgt - self.out_cur) * t);
                         dst[j] = hist[(w + hist_len - dly) & self.omask];
                     }
                 }

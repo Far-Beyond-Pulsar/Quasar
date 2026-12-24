@@ -16,7 +16,10 @@ struct Params {
 }
 
 fn params(t60: Band8, wet_db: f32) -> Params {
-    Params { t60, wet: 10.0_f32.powf(wet_db / 20.0) }
+    Params {
+        t60,
+        wet: 10.0_f32.powf(wet_db / 20.0),
+    }
 }
 
 fn process(node: &mut FdnReverbNode, input: &AudioBuffer, out: &mut AudioBuffer, params: &Params) {
@@ -52,7 +55,13 @@ fn bandpass(x: &[f32], f0: f32, q: f32, fs: f32) -> Vec<f32> {
     let alpha = w0.sin() / (2.0 * q);
     let a0 = 1.0 + alpha;
     let mut bq = BiquadFilter::new();
-    bq.set_coefficients(alpha / a0, 0.0, -alpha / a0, -2.0 * w0.cos() / a0, (1.0 - alpha) / a0);
+    bq.set_coefficients(
+        alpha / a0,
+        0.0,
+        -alpha / a0,
+        -2.0 * w0.cos() / a0,
+        (1.0 - alpha) / a0,
+    );
     x.iter().map(|&v| bq.process(v)).collect()
 }
 
@@ -67,9 +76,18 @@ fn rt60_schroeder(h: &[f32], fs: f32, span: f32) -> f32 {
         edc[i] = acc;
     }
     let total = edc[0].max(1e-300);
-    let db: Vec<f64> = edc.iter().map(|e| 10.0 * (e / total).max(1e-300).log10()).collect();
-    let lo = db.iter().position(|&d| d <= -5.0).expect("EDC must reach -5 dB");
-    let hi = db.iter().position(|&d| d <= -5.0 - span as f64).expect("EDC must reach the fit end (IR too short)");
+    let db: Vec<f64> = edc
+        .iter()
+        .map(|e| 10.0 * (e / total).max(1e-300).log10())
+        .collect();
+    let lo = db
+        .iter()
+        .position(|&d| d <= -5.0)
+        .expect("EDC must reach -5 dB");
+    let hi = db
+        .iter()
+        .position(|&d| d <= -5.0 - span as f64)
+        .expect("EDC must reach the fit end (IR too short)");
     // Least squares of db[i] on time.
     let n = (hi - lo + 1) as f64;
     let (mut sx, mut sy, mut sxx, mut sxy) = (0.0, 0.0, 0.0, 0.0);
@@ -122,7 +140,10 @@ fn frequency_dependent_t60_follows_the_three_band_fit() {
     assert!((lf / 3.0 - 1.0).abs() < 0.15, "125 Hz: {lf} vs 3.0");
     assert!((mf / 2.0 - 1.0).abs() < 0.15, "1 kHz: {mf} vs 2.0");
     assert!((hf / 1.0 - 1.0).abs() < 0.20, "8 kHz: {hf} vs 1.0");
-    assert!(lf > mf && mf > hf, "decay must shorten with frequency: {lf} {mf} {hf}");
+    assert!(
+        lf > mf && mf > hf,
+        "decay must shorten with frequency: {lf} {mf} {hf}"
+    );
 }
 
 #[test]
@@ -148,7 +169,12 @@ fn t60_changes_are_smoothed_per_sample() {
         for i in 0..BLOCK {
             input.set(0, i as u16, 0.3 * noise());
         }
-        process(&mut node, &input, &mut out, if b < 200 { &long } else { &short });
+        process(
+            &mut node,
+            &input,
+            &mut out,
+            if b < 200 { &long } else { &short },
+        );
         let ch = out.channel(0);
         for (i, &v) in ch.iter().enumerate() {
             let step = (v - last).abs();
@@ -161,7 +187,10 @@ fn t60_changes_are_smoothed_per_sample() {
             last = v;
         }
     }
-    assert!(max_before > 1e-3, "steady state must produce signal: {max_before}");
+    assert!(
+        max_before > 1e-3,
+        "steady state must produce signal: {max_before}"
+    );
     assert!(
         max_at_change < 3.0 * max_before,
         "output stepped at the T60 change: {max_at_change} vs steady {max_before}"
@@ -188,7 +217,11 @@ fn wet_level_is_calibrated_independent_of_t60() {
                 seed ^= seed >> 17;
                 seed ^= seed << 5;
                 // Uniform noise scaled to unit RMS.
-                input.set(0, i as u16, ((seed as f32 / u32::MAX as f32) * 2.0 - 1.0) * 3.0_f32.sqrt());
+                input.set(
+                    0,
+                    i as u16,
+                    ((seed as f32 / u32::MAX as f32) * 2.0 - 1.0) * 3.0_f32.sqrt(),
+                );
             }
             process(&mut node, &input, &mut out, &p);
             if b >= blocks / 2 {
@@ -201,14 +234,22 @@ fn wet_level_is_calibrated_independent_of_t60() {
         let rms = (sum2 / count as f64).sqrt();
         let db = 20.0 * rms.log10();
         println!("T60 {t60}: output RMS {rms:.3} ({db:+.2} dB re wet)");
-        assert!(db.abs() < 1.5, "T60 {t60}: output RMS {rms:.3} ({db:+.1} dB re wet)");
+        assert!(
+            db.abs() < 1.5,
+            "T60 {t60}: output RMS {rms:.3} ({db:+.1} dB re wet)"
+        );
     }
 }
 
 #[test]
 fn no_nan_and_bounded_for_extreme_parameters() {
     let fs = 48_000.0;
-    for t60 in [Band8::splat(0.0), Band8::splat(1e6), Band8::splat(f32::NAN), Band8::new([0.01, 100.0, 0.05, 60.0, 0.5, 3.0, 9.0, 0.2])] {
+    for t60 in [
+        Band8::splat(0.0),
+        Band8::splat(1e6),
+        Band8::splat(f32::NAN),
+        Band8::new([0.01, 100.0, 0.05, 60.0, 0.5, 3.0, 9.0, 0.2]),
+    ] {
         let mut node = FdnReverbNode::new(fs);
         let p = params(t60, 6.0);
         let mut input = AudioBuffer::new(1, BLOCK as u16);
@@ -235,7 +276,12 @@ fn no_nan_and_bounded_for_extreme_parameters() {
     let silence = AudioBuffer::new(1, BLOCK as u16);
     let mut out = AudioBuffer::new(1, BLOCK as u16);
     for _ in 0..20 {
-        process(&mut node, &silence, &mut out, &params(Band8::splat(2.0), 0.0));
+        process(
+            &mut node,
+            &silence,
+            &mut out,
+            &params(Band8::splat(2.0), 0.0),
+        );
         assert!(out.channel(0).iter().all(|&v| v == 0.0));
     }
 }
@@ -243,7 +289,11 @@ fn no_nan_and_bounded_for_extreme_parameters() {
 // ── #66 structure and sample-rate scaling ─────────────────────────────
 
 fn gcd(a: usize, b: usize) -> usize {
-    if b == 0 { a } else { gcd(b, a % b) }
+    if b == 0 {
+        a
+    } else {
+        gcd(b, a % b)
+    }
 }
 
 #[test]
@@ -255,9 +305,18 @@ fn delay_lengths_scale_with_the_sample_rate_and_are_coprime() {
         for i in 0..FDN_LINES {
             // Same duration in ms within the prime-rounding slack.
             let (a, b) = (base[i] as f32 / 48_000.0, lens[i] as f32 / fs);
-            assert!((a - b).abs() / a < 0.03 + 8.0 / lens[i] as f32 * scale.recip(), "line {i}: {a} vs {b}");
+            assert!(
+                (a - b).abs() / a < 0.03 + 8.0 / lens[i] as f32 * scale.recip(),
+                "line {i}: {a} vs {b}"
+            );
             for j in 0..i {
-                assert_eq!(gcd(lens[i], lens[j]), 1, "lines {i}/{j} ({}, {}) are not coprime", lens[i], lens[j]);
+                assert_eq!(
+                    gcd(lens[i], lens[j]),
+                    1,
+                    "lines {i}/{j} ({}, {}) are not coprime",
+                    lens[i],
+                    lens[j]
+                );
             }
         }
         // Modal density (total delay in seconds) is the same at every rate.
@@ -281,8 +340,14 @@ fn loop_delay_is_exactly_the_shortest_line_no_off_by_one() {
         let lens = fdn_delay_lengths(fs);
         let shortest = *lens.iter().min().unwrap();
         let ir = impulse_response(fs, Band8::splat(2.0), 4 * BLOCK);
-        assert!(ir[..shortest].iter().all(|&v| v == 0.0), "fs {fs}: output before the shortest line");
-        assert!(ir[shortest] != 0.0, "fs {fs}: first echo must arrive at sample {shortest}");
+        assert!(
+            ir[..shortest].iter().all(|&v| v == 0.0),
+            "fs {fs}: output before the shortest line"
+        );
+        assert!(
+            ir[shortest] != 0.0,
+            "fs {fs}: first echo must arrive at sample {shortest}"
+        );
     }
 }
 
@@ -312,8 +377,14 @@ fn echo_density_builds_up_at_the_same_rate_at_every_sample_rate() {
     }
     // NED is per SAMPLE: the same echoes per second are spread over twice the samples at 96 kHz,
     // so it reads lower there (0.73 vs 0.80 late); the 44.1 / 48 kHz pair must agree closely.
-    let (mx, mn) = (at_100ms[..2].iter().map(|p| p.1).fold(0.0, f32::max), at_100ms[..2].iter().map(|p| p.1).fold(f32::MAX, f32::min));
-    assert!(mx - mn < 0.12, "echo density at 100 ms differs across rates: {at_100ms:?}");
+    let (mx, mn) = (
+        at_100ms[..2].iter().map(|p| p.1).fold(0.0, f32::max),
+        at_100ms[..2].iter().map(|p| p.1).fold(f32::MAX, f32::min),
+    );
+    assert!(
+        mx - mn < 0.12,
+        "echo density at 100 ms differs across rates: {at_100ms:?}"
+    );
 }
 
 #[test]
@@ -358,11 +429,16 @@ fn bus_outputs_are_decorrelated_and_zero_lag_uncorrelated_with_the_input() {
     }
     println!("bus: max inter-channel |rho| = {max_rho:.3}");
     // Measured 0.09 (T60 2 s; 0.14 at 0.5 s, 0.09 at 6 s) over all 31 outputs.
-    assert!(max_rho < 0.15, "bus channels must be decorrelated: {max_rho}");
+    assert!(
+        max_rho < 0.15,
+        "bus channels must be decorrelated: {max_rho}"
+    );
 }
 
 fn max_step(x: &[f32]) -> f32 {
-    x.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0, f32::max)
+    x.windows(2)
+        .map(|w| (w[1] - w[0]).abs())
+        .fold(0.0, f32::max)
 }
 
 /// The reverb send level (wet gain) is ramped per sample across a block.
@@ -381,7 +457,10 @@ fn reverb_wet_level_ramps_per_sample() {
         process(&mut rev, &dc, &mut out, &p);
     }
     let before = out.channel(0)[BLOCK - 1];
-    assert!(before.abs() > 1e-3, "reverb must produce output, got {before}");
+    assert!(
+        before.abs() > 1e-3,
+        "reverb must produce output, got {before}"
+    );
 
     // Drop the send by 20 dB: with a per-sample ramp, no step exceeds the ramp slope
     // times the output level (plus the FDN's own tiny sample-to-sample variation).
@@ -389,11 +468,18 @@ fn reverb_wet_level_ramps_per_sample() {
     process(&mut rev, &dc, &mut out, &p);
     let step = max_step(&out.channel(0)[..BLOCK]);
     let slope = (1.0 - 0.1) / BLOCK as f32 * before.abs();
-    assert!(step <= slope * 2.0 + 1e-4, "step {step} vs ramp slope {slope}");
+    assert!(
+        step <= slope * 2.0 + 1e-4,
+        "step {step} vs ramp slope {slope}"
+    );
     // And the level ends 20 dB lower once the lines have re-settled.
     for _ in 0..200 {
         process(&mut rev, &dc, &mut out, &p);
     }
     let after = out.channel(0)[BLOCK - 1];
-    assert!((after / before - 0.1).abs() < 0.02, "level ratio {}", after / before);
+    assert!(
+        (after / before - 0.1).abs() < 0.02,
+        "level ratio {}",
+        after / before
+    );
 }

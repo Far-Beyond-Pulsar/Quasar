@@ -59,7 +59,11 @@ fn reference_true_peak(x: &[f32], from: usize, to: usize) -> f64 {
                 let d = frac - k as f64 + 0.0; // evaluation point (n + frac) minus sample (n + k)
                 let r = d / HALF as f64;
                 let w = bessel_i0(beta * (1.0 - r * r).max(0.0).sqrt()) / norm;
-                let s = if d.abs() < 1e-12 { 1.0 } else { (std::f64::consts::PI * d).sin() / (std::f64::consts::PI * d) };
+                let s = if d.abs() < 1e-12 {
+                    1.0
+                } else {
+                    (std::f64::consts::PI * d).sin() / (std::f64::consts::PI * d)
+                };
                 t[p * 2 * HALF as usize + j] = s * w;
             }
         }
@@ -98,7 +102,11 @@ fn run(stage: &mut OutputSafety, x: &[f32], block: usize) -> Vec<f32> {
 }
 
 fn tp_cfg(lookahead_ms: f32) -> OutputSafetyConfig {
-    OutputSafetyConfig { true_peak: true, lookahead_ms, ..OutputSafetyConfig::default() }
+    OutputSafetyConfig {
+        true_peak: true,
+        lookahead_ms,
+        ..OutputSafetyConfig::default()
+    }
 }
 
 #[test]
@@ -121,14 +129,26 @@ fn detector_agrees_with_the_brute_force_reference() {
             let d = db(est) - db(reference);
             worst_under = worst_under.min(d);
             worst_over = worst_over.max(d);
-            assert!((db(est) - db(0.9)).abs() < 0.25, "f={f} ph={ph}: estimate {est} vs analytic 0.9");
+            assert!(
+                (db(est) - db(0.9)).abs() < 0.25,
+                "f={f} ph={ph}: estimate {est} vs analytic 0.9"
+            );
         }
     }
     eprintln!("detector vs reference over sines: worst under-read {worst_under:.3} dB, worst over-read {worst_over:.3} dB");
     assert!(worst_under > -0.25 && worst_over < 0.1);
-    assert!(worst_under < -0.01, "sanity: the estimate is not trivially exact");
+    assert!(
+        worst_under < -0.01,
+        "sanity: the estimate is not trivially exact"
+    );
     // Sample peak of the fs/4 worst case is 3 dB lower than its true peak.
-    let x: Vec<f32> = (0..1000).map(|i| (std::f64::consts::SQRT_2 * (std::f64::consts::FRAC_PI_2 * i as f64 + std::f64::consts::FRAC_PI_4).sin()) as f32).collect();
+    let x: Vec<f32> = (0..1000)
+        .map(|i| {
+            (std::f64::consts::SQRT_2
+                * (std::f64::consts::FRAC_PI_2 * i as f64 + std::f64::consts::FRAC_PI_4).sin())
+                as f32
+        })
+        .collect();
     let sample_peak = x.iter().fold(0.0f32, |m, v| m.max(v.abs()));
     assert!((sample_peak - 1.0).abs() < 1e-3);
     let tp = true_peak(&x);
@@ -143,12 +163,17 @@ fn nyquist_region_sines_at_every_phase_hold_the_ceiling() {
     for &f in &[0.1, 0.25, 0.3, 0.4, 0.45, 0.49] {
         for k in 0..16 {
             let ph = k as f64 * std::f64::consts::PI / 16.0;
-            let x: Vec<f32> = (0..6000).map(|i| (2.0 * (2.0 * std::f64::consts::PI * f * i as f64 + ph).sin()) as f32).collect();
+            let x: Vec<f32> = (0..6000)
+                .map(|i| (2.0 * (2.0 * std::f64::consts::PI * f * i as f64 + ph).sin()) as f32)
+                .collect();
             let mut st = OutputSafety::new(SR, tp_cfg(1.0));
             let y = run(&mut st, &x, 256);
             let over = db(reference_true_peak(&y, 3000, 3200)) - db(ceiling_lin);
             worst = worst.max(over);
-            assert!(over < 0.01, "f={f} phase {k}/16: true peak {over:+.3} dB above the ceiling");
+            assert!(
+                over < 0.01,
+                "f={f} phase {k}/16: true peak {over:+.3} dB above the ceiling"
+            );
         }
     }
     eprintln!("Sine sweep, 6 frequencies x 16 phases: worst true peak {worst:+.3} dB re ceiling");
@@ -156,19 +181,36 @@ fn nyquist_region_sines_at_every_phase_hold_the_ceiling() {
 
 fn worst_case_signals() -> Vec<(&'static str, Vec<f32>)> {
     let n = 24_000;
-    let sine = |f: f64, ph: f64, a: f64| -> Vec<f32> { (0..n).map(|i| (a * (2.0 * std::f64::consts::PI * f * i as f64 + ph).sin()) as f32).collect() };
+    let sine = |f: f64, ph: f64, a: f64| -> Vec<f32> {
+        (0..n)
+            .map(|i| (a * (2.0 * std::f64::consts::PI * f * i as f64 + ph).sin()) as f32)
+            .collect()
+    };
     let mut v = vec![
-        ("fs/4 sine, 45 deg, amp 1.5", sine(0.25, std::f64::consts::FRAC_PI_4, 1.5)),
-        ("fs/4 sine, 45 deg, amp 3.0", sine(0.25, std::f64::consts::FRAC_PI_4, 3.0)),
+        (
+            "fs/4 sine, 45 deg, amp 1.5",
+            sine(0.25, std::f64::consts::FRAC_PI_4, 1.5),
+        ),
+        (
+            "fs/4 sine, 45 deg, amp 3.0",
+            sine(0.25, std::f64::consts::FRAC_PI_4, 3.0),
+        ),
         ("0.45 fs sine, amp 1.4", sine(0.45, 0.3, 1.4)),
         ("0.1 fs sine, amp 2.0", sine(0.1, 0.0, 2.0)),
     ];
     // Crafted inter-sample peak train: + + - - pattern of +-1 (true peak ~ 1.41).
-    v.push(("++-- train x 1.2", (0..n).map(|i| if (i / 2) % 2 == 0 { 1.2 } else { -1.2 }).collect()));
+    v.push((
+        "++-- train x 1.2",
+        (0..n)
+            .map(|i| if (i / 2) % 2 == 0 { 1.2 } else { -1.2 })
+            .collect(),
+    ));
     // A burst that appears suddenly (limiter must react before it).
     let mut burst = sine(0.25, std::f64::consts::FRAC_PI_4, 0.1);
     for i in 12_000..12_400 {
-        burst[i] = (1.8 * (2.0 * std::f64::consts::PI * 0.25 * i as f64 + std::f64::consts::FRAC_PI_4).sin()) as f32;
+        burst[i] = (1.8
+            * (2.0 * std::f64::consts::PI * 0.25 * i as f64 + std::f64::consts::FRAC_PI_4).sin())
+            as f32;
     }
     v.push(("sudden fs/4 burst", burst));
     v
@@ -180,22 +222,38 @@ fn true_peak_mode_holds_the_ceiling_where_sample_peak_mode_does_not() {
     for lookahead_ms in [0.0, 1.0, 3.0] {
         for (name, x) in worst_case_signals() {
             let mut tp = OutputSafety::new(SR, tp_cfg(lookahead_ms));
-            let mut sp = OutputSafety::new(SR, OutputSafetyConfig { lookahead_ms, ..OutputSafetyConfig::default() });
+            let mut sp = OutputSafety::new(
+                SR,
+                OutputSafetyConfig {
+                    lookahead_ms,
+                    ..OutputSafetyConfig::default()
+                },
+            );
             let y_tp = run(&mut tp, &x, 256);
             let y_sp = run(&mut sp, &x, 256);
             let from = 2_000; // skip the start-up
-            let (lo, hi) = if name.starts_with("sudden") { (11_800, 12_900) } else { (from + 5_000, from + 5_400) };
+            let (lo, hi) = if name.starts_with("sudden") {
+                (11_800, 12_900)
+            } else {
+                (from + 5_000, from + 5_400)
+            };
             let ref_tp = reference_true_peak(&y_tp, lo, hi);
             let ref_sp = reference_true_peak(&y_sp, lo, hi);
             let over_tp = db(ref_tp) - db(ceiling_lin);
             let over_sp = db(ref_sp) - db(ceiling_lin);
             eprintln!("{name:<28} look-ahead {lookahead_ms} ms: true-peak mode {over_tp:+.3} dB re ceiling, sample-peak mode {over_sp:+.3} dB");
             let sample_peak = y_tp.iter().fold(0.0f32, |m, v| m.max(v.abs())) as f64;
-            assert!(sample_peak <= ceiling_lin * 1.0000001, "{name}: sample peak {sample_peak}");
+            assert!(
+                sample_peak <= ceiling_lin * 1.0000001,
+                "{name}: sample peak {sample_peak}"
+            );
             // 4x oversampling cannot see the last ~0.17 dB at the Nyquist edge; everything here
             // is at or below 0.45 fs, where the bound is far tighter.
             assert!(over_tp < 0.1, "{name}, look-ahead {lookahead_ms} ms: true peak {over_tp:+.3} dB above the ceiling");
-            assert!(over_tp > -3.0, "{name}: the limiter must not over-attenuate ({over_tp:+.3} dB)");
+            assert!(
+                over_tp > -3.0,
+                "{name}: the limiter must not over-attenuate ({over_tp:+.3} dB)"
+            );
             if name.starts_with("fs/4") && lookahead_ms == 1.0 {
                 assert!(over_sp > 1.0, "the sample-peak limiter lets this through by {over_sp:+.3} dB (test not vacuous)");
             }
@@ -214,7 +272,12 @@ fn reported_latency_equals_measured_in_true_peak_mode() {
         x[500] = 0.4;
         let y = run(&mut st, &x, 256);
         let pos = y.iter().position(|&v| v != 0.0).unwrap();
-        assert_eq!(pos, 500 + expect, "measured {} vs reported {expect}", pos - 500);
+        assert_eq!(
+            pos,
+            500 + expect,
+            "measured {} vs reported {expect}",
+            pos - 500
+        );
         assert_eq!(y[pos], 0.4, "below the ceiling the audio passes bit-exact");
     }
     // Sample-peak default unchanged.
@@ -223,7 +286,9 @@ fn reported_latency_equals_measured_in_true_peak_mode() {
 
 #[test]
 fn quiet_signal_is_bit_exact_in_true_peak_mode() {
-    let x: Vec<f32> = (0..5000).map(|i| 0.3 * ((i as f32) * 0.123).sin()).collect();
+    let x: Vec<f32> = (0..5000)
+        .map(|i| 0.3 * ((i as f32) * 0.123).sin())
+        .collect();
     let mut st = OutputSafety::new(SR, tp_cfg(0.5));
     let lat = st.latency_samples();
     let y = run(&mut st, &x, 100);
@@ -235,12 +300,21 @@ fn dither_is_off_by_default_and_deterministic_when_on() {
     let x: Vec<f32> = (0..4000).map(|i| 0.2 * ((i as f32) * 0.05).sin()).collect();
     let mut off = OutputSafety::new(SR, OutputSafetyConfig::default());
     assert_eq!(run(&mut off, &x, 128), x);
-    let c = OutputSafetyConfig { dither_bits: 16, ..OutputSafetyConfig::default() };
+    let c = OutputSafetyConfig {
+        dither_bits: 16,
+        ..OutputSafetyConfig::default()
+    };
     let (mut a, mut b) = (OutputSafety::new(SR, c), OutputSafety::new(SR, c));
     let (ya, yb) = (run(&mut a, &x, 128), run(&mut b, &x, 200));
     assert_eq!(ya, yb, "same seed, same noise whatever the block size");
     assert_ne!(ya, x);
-    let mut other = OutputSafety::new(SR, OutputSafetyConfig { dither_seed: 7, ..c });
+    let mut other = OutputSafety::new(
+        SR,
+        OutputSafetyConfig {
+            dither_seed: 7,
+            ..c
+        },
+    );
     assert_ne!(run(&mut other, &x, 128), ya);
 }
 
@@ -249,7 +323,13 @@ fn dither_level_and_distribution_are_tpdf_at_one_lsb() {
     for bits in [16u8, 24] {
         let lsb = 2f64.powi(1 - bits as i32);
         let silence = vec![0.0f32; 400_000];
-        let mut st = OutputSafety::new(SR, OutputSafetyConfig { dither_bits: bits, ..OutputSafetyConfig::default() });
+        let mut st = OutputSafety::new(
+            SR,
+            OutputSafetyConfig {
+                dither_bits: bits,
+                ..OutputSafetyConfig::default()
+            },
+        );
         let y = run(&mut st, &silence, 256);
         let n = y.len() as f64;
         let mean: f64 = y.iter().map(|&v| v as f64).sum::<f64>() / n;
@@ -258,7 +338,11 @@ fn dither_level_and_distribution_are_tpdf_at_one_lsb() {
         let inner = y.iter().filter(|&&v| (v as f64).abs() < 0.5 * lsb).count() as f64 / n;
         eprintln!("{bits} bit: mean {:.3e} LSB, rms {:.4} LSB (TPDF theory 0.4082), max {:.4} LSB, P(|d|<0.5 LSB) {inner:.4} (theory 0.75)", mean / lsb, var.sqrt() / lsb, max / lsb);
         assert!(mean.abs() < 0.01 * lsb);
-        assert!((var.sqrt() / lsb - (1.0f64 / 6.0).sqrt()).abs() < 0.01, "rms {}", var.sqrt() / lsb);
+        assert!(
+            (var.sqrt() / lsb - (1.0f64 / 6.0).sqrt()).abs() < 0.01,
+            "rms {}",
+            var.sqrt() / lsb
+        );
         assert!(max < lsb, "TPDF is bounded by one LSB, got {}", max / lsb);
         assert!((inner - 0.75).abs() < 0.01);
     }
@@ -272,17 +356,35 @@ fn dither_linearises_quantisation_of_a_sub_lsb_dc() {
     let x = vec![dc; 200_000];
     let quant = |v: f32| ((v as f64 / lsb).round() * lsb) as f64;
     let plain: f64 = x.iter().map(|&v| quant(v)).sum::<f64>() / x.len() as f64;
-    let mut st = OutputSafety::new(SR, OutputSafetyConfig { dither_bits: 16, ..OutputSafetyConfig::default() });
+    let mut st = OutputSafety::new(
+        SR,
+        OutputSafetyConfig {
+            dither_bits: 16,
+            ..OutputSafetyConfig::default()
+        },
+    );
     let y = run(&mut st, &x, 256);
     let dithered: f64 = y.iter().map(|&v| quant(v)).sum::<f64>() / y.len() as f64;
-    eprintln!("quantised mean without dither {:.4} LSB, with TPDF {:.4} LSB (input 0.3 LSB)", plain / lsb, dithered / lsb);
+    eprintln!(
+        "quantised mean without dither {:.4} LSB, with TPDF {:.4} LSB (input 0.3 LSB)",
+        plain / lsb,
+        dithered / lsb
+    );
     assert_eq!(plain, 0.0);
     assert!((dithered / lsb - 0.3).abs() < 0.01);
 }
 
 #[test]
 fn true_peak_and_dither_do_not_allocate() {
-    let mut st = OutputSafety::new(SR, OutputSafetyConfig { true_peak: true, lookahead_ms: 1.0, dither_bits: 16, ..OutputSafetyConfig::default() });
+    let mut st = OutputSafety::new(
+        SR,
+        OutputSafetyConfig {
+            true_peak: true,
+            lookahead_ms: 1.0,
+            dither_bits: 16,
+            ..OutputSafetyConfig::default()
+        },
+    );
     let mut b = AudioBuffer::new(8, 256);
     for c in 0..8u16 {
         for i in 0..256u16 {

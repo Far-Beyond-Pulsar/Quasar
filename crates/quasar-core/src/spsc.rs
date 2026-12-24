@@ -59,15 +59,21 @@ pub struct SpscConsumer<T> {
 /// Create a queue holding up to `capacity` items (rounded up to a power of two, at least 2).
 pub fn spsc_channel<T: Send>(capacity: usize) -> (SpscProducer<T>, SpscConsumer<T>) {
     let cap = capacity.max(2).next_power_of_two();
-    let slots: Box<[UnsafeCell<MaybeUninit<T>>]> =
-        (0..cap).map(|_| UnsafeCell::new(MaybeUninit::uninit())).collect();
+    let slots: Box<[UnsafeCell<MaybeUninit<T>>]> = (0..cap)
+        .map(|_| UnsafeCell::new(MaybeUninit::uninit()))
+        .collect();
     let inner = Arc::new(Inner {
         slots,
         mask: cap - 1,
         head: PaddedIndex(AtomicUsize::new(0)),
         tail: PaddedIndex(AtomicUsize::new(0)),
     });
-    (SpscProducer { inner: Arc::clone(&inner) }, SpscConsumer { inner })
+    (
+        SpscProducer {
+            inner: Arc::clone(&inner),
+        },
+        SpscConsumer { inner },
+    )
 }
 
 impl<T> SpscProducer<T> {
@@ -86,7 +92,10 @@ impl<T> SpscProducer<T> {
         // SAFETY: the slot at `tail` is empty (the consumer has moved past it) and only this
         // producer writes it before publishing `tail + 1`.
         unsafe { (*self.inner.slots[tail & self.inner.mask].get()).write(value) };
-        self.inner.tail.0.store(tail.wrapping_add(1), Ordering::Release);
+        self.inner
+            .tail
+            .0
+            .store(tail.wrapping_add(1), Ordering::Release);
         Ok(())
     }
 
@@ -113,7 +122,10 @@ impl<T> SpscConsumer<T> {
         // SAFETY: the slot at `head` was initialised by the producer before it published `tail`
         // past it, and only this consumer reads it before publishing `head + 1`.
         let value = unsafe { (*self.inner.slots[head & self.inner.mask].get()).assume_init_read() };
-        self.inner.head.0.store(head.wrapping_add(1), Ordering::Release);
+        self.inner
+            .head
+            .0
+            .store(head.wrapping_add(1), Ordering::Release);
         Some(value)
     }
 

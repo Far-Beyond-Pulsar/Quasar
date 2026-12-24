@@ -44,7 +44,13 @@ impl HermiteInterpolatingDelayLine {
     pub fn with_capacity(max_samples: usize, block: usize, sample_rate: f32) -> Self {
         let max_samples = max_samples.max(8);
         let len = (max_samples + block.min(BLOCK_HEADROOM)).next_power_of_two();
-        Self { buffer: vec![0.0; len], mask: len - 1, max_samples, write_pos: 0, sample_rate }
+        Self {
+            buffer: vec![0.0; len],
+            mask: len - 1,
+            max_samples,
+            write_pos: 0,
+            sample_rate,
+        }
     }
 
     /// Maximum delay in samples.
@@ -109,7 +115,11 @@ impl HermiteInterpolatingDelayLine {
         let v2 = at(base.wrapping_sub(2));
         // At delay < 1 there is no newer sample (as when the tap is read right after the push):
         // extrapolate linearly, whatever is already in the ring from a block pushed ahead.
-        let v_m1 = if int_delay == 0 { 2.0 * v0 - v1 } else { at(base.wrapping_add(1)) };
+        let v_m1 = if int_delay == 0 {
+            2.0 * v0 - v1
+        } else {
+            at(base.wrapping_add(1))
+        };
         ([v_m1, v0, v1, v2], frac)
     }
 
@@ -191,9 +201,19 @@ impl HermiteInterpolatingDelayLine {
         let mut j = 0;
         while j < n {
             let c = (n - j).min(L);
-            let (mut vm, mut v0, mut v1, mut v2, mut fr) = ([0.0_f32; L], [0.0_f32; L], [0.0_f32; L], [0.0_f32; L], [0.0_f32; L]);
+            let (mut vm, mut v0, mut v1, mut v2, mut fr) = (
+                [0.0_f32; L],
+                [0.0_f32; L],
+                [0.0_f32; L],
+                [0.0_f32; L],
+                [0.0_f32; L],
+            );
             for l in 0..c {
-                let newer = if count_down { newer0.wrapping_sub(j + l) } else { newer0 };
+                let newer = if count_down {
+                    newer0.wrapping_sub(j + l)
+                } else {
+                    newer0
+                };
                 let ([a, b, c1, d], f) = self.gather(delays[j + l], newer);
                 vm[l] = a;
                 v0[l] = b;

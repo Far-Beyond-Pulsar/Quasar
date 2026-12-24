@@ -46,11 +46,20 @@ pub enum EmitterPattern {
     /// Game-style sound cone. Full angles in degrees (`inner <= outer`, clamped to `0..=360`);
     /// gain 0 dB inside `inner/2`, `outer_gain_db` (`<= 0`) outside `outer/2`, linear in dB
     /// (and in angle) between. Frequency independent.
-    SoundCone { inner_deg: f32, outer_deg: f32, outer_gain_db: f32 },
+    SoundCone {
+        inner_deg: f32,
+        outer_deg: f32,
+        outer_gain_db: f32,
+    },
     /// Constant-directivity horn. `h_deg` / `v_deg` are the FULL horizontal / vertical -6 dB
     /// coverage angles at and above ~1 kHz; `rear_db` (`<= 0`) is the floor of the pattern;
     /// `up` fixes which way "vertical" is (any non-parallel vector, usually +Y).
-    Horn { h_deg: f32, v_deg: f32, rear_db: f32, up: [f32; 3] },
+    Horn {
+        h_deg: f32,
+        v_deg: f32,
+        rear_db: f32,
+        up: [f32; 3],
+    },
     /// Measured per-band balloon (#148, see [`crate::balloon`]): replaces the analytic patterns
     /// for this emitter on the direct path, the reflection taps and the diffuse send. The
     /// balloon's own `up` is the roll reference.
@@ -65,14 +74,21 @@ pub const HORN_REAR_DEPTH: [f32; 8] = [0.4, 0.5, 0.65, 0.8, 1.0, 1.0, 1.0, 1.0];
 impl EmitterPattern {
     /// A horn with the given -6 dB full coverage angles, a -30 dB rear floor and +Y up.
     pub fn horn(h_deg: f32, v_deg: f32) -> Self {
-        EmitterPattern::Horn { h_deg, v_deg, rear_db: -30.0, up: [0.0, 1.0, 0.0] }
+        EmitterPattern::Horn {
+            h_deg,
+            v_deg,
+            rear_db: -30.0,
+            up: [0.0, 1.0, 0.0],
+        }
     }
 
     /// `true` if the pattern is exactly 1 in every direction (the callers skip all work).
     pub fn is_omni(&self) -> bool {
         match self {
             EmitterPattern::Omni => true,
-            EmitterPattern::CardioidFamily { directivity } => !(directivity.is_finite() && *directivity > 0.0),
+            EmitterPattern::CardioidFamily { directivity } => {
+                !(directivity.is_finite() && *directivity > 0.0)
+            }
             _ => false,
         }
     }
@@ -84,7 +100,12 @@ impl EmitterPattern {
         self.band_gains_up(forward, None, dir)
     }
 
-    fn band_gains_up(&self, forward: [f32; 3], up_override: Option<[f32; 3]>, dir: [f32; 3]) -> Band8 {
+    fn band_gains_up(
+        &self,
+        forward: [f32; 3],
+        up_override: Option<[f32; 3]>,
+        dir: [f32; 3],
+    ) -> Band8 {
         if self.is_omni() {
             return Band8::splat(1.0);
         }
@@ -97,7 +118,11 @@ impl EmitterPattern {
             EmitterPattern::CardioidFamily { directivity } => pattern_band_gains(*directivity, cos),
             EmitterPattern::Supercardioid => first_order(0.37, cos),
             EmitterPattern::Hypercardioid => first_order(0.25, cos),
-            EmitterPattern::SoundCone { inner_deg, outer_deg, outer_gain_db } => {
+            EmitterPattern::SoundCone {
+                inner_deg,
+                outer_deg,
+                outer_gain_db,
+            } => {
                 let inner = inner_deg.clamp(0.0, 360.0) * 0.5;
                 let outer = outer_deg.clamp(0.0, 360.0).max(inner_deg.clamp(0.0, 360.0)) * 0.5;
                 let outer_db = outer_gain_db.clamp(-120.0, 0.0);
@@ -112,7 +137,12 @@ impl EmitterPattern {
                 Band8::splat(db_to_gain(db))
             }
             EmitterPattern::Balloon(b) => b.band_gains(f, up_override, d),
-            EmitterPattern::Horn { h_deg, v_deg, rear_db, up } => {
+            EmitterPattern::Horn {
+                h_deg,
+                v_deg,
+                rear_db,
+                up,
+            } => {
                 let up = up_override.unwrap_or(*up);
                 let Some((r, u)) = horn_frame(f, up) else {
                     return Band8::splat(1.0);
@@ -125,7 +155,8 @@ impl EmitterPattern {
                 let half_v = (v_deg.clamp(1.0, 359.0) * 0.5).to_radians();
                 let (cp, sp) = (phi.cos(), phi.sin());
                 // Half-angle of the elliptical cone in the direction phi.
-                let cov = 1.0 / ((cp * cp) / (half_h * half_h) + (sp * sp) / (half_v * half_v)).sqrt();
+                let cov =
+                    1.0 / ((cp * cp) / (half_h * half_h) + (sp * sp) / (half_v * half_v)).sqrt();
                 let rear = rear_db.clamp(-120.0, 0.0);
                 let mut g = [0.0_f32; 8];
                 for (b, out) in g.iter_mut().enumerate() {
@@ -204,7 +235,14 @@ impl EmitterShape {
     /// points from the emitter toward the listener (an orthonormal frame). Deterministic;
     /// `Default` reproduces the legacy 0.35 m golden-angle disc exactly (callers keep their own
     /// legacy code for it, this returns the same numbers).
-    pub fn probe_offset(&self, i: usize, n: usize, u: [f32; 3], w: [f32; 3], view: [f32; 3]) -> [f32; 3] {
+    pub fn probe_offset(
+        &self,
+        i: usize,
+        n: usize,
+        u: [f32; 3],
+        w: [f32; 3],
+        view: [f32; 3],
+    ) -> [f32; 3] {
         let n = n.max(1) as f32;
         let fi = i as f32;
         match self {
@@ -225,7 +263,9 @@ impl EmitterShape {
                 ]
             }
             EmitterShape::Line { half_length, axis } => {
-                let Some(a) = normalize(*axis) else { return [0.0; 3] };
+                let Some(a) = normalize(*axis) else {
+                    return [0.0; 3];
+                };
                 let t = (-1.0 + 2.0 * (fi + 0.5) / n) * half_length.max(0.0);
                 [a[0] * t, a[1] * t, a[2] * t]
             }
@@ -260,14 +300,22 @@ pub struct EmitterModel {
 
 impl Default for EmitterModel {
     fn default() -> Self {
-        Self { pattern: None, shape: EmitterShape::Default, diffuse_gain: 1.0 }
+        Self {
+            pattern: None,
+            shape: EmitterShape::Default,
+            diffuse_gain: 1.0,
+        }
     }
 }
 
 impl EmitterModel {
     pub fn new(pattern: Option<EmitterPattern>, shape: EmitterShape) -> Self {
         let diffuse_gain = pattern.as_ref().map_or(1.0, |p| p.diffuse_send_gain());
-        Self { pattern, shape, diffuse_gain }
+        Self {
+            pattern,
+            shape,
+            diffuse_gain,
+        }
     }
 }
 
@@ -290,7 +338,11 @@ fn horn_frame(f: [f32; 3], up: [f32; 3]) -> Option<([f32; 3], [f32; 3])> {
     let mut r = cross(f, u0);
     if dot(r, r) < 1e-8 {
         // `up` parallel to forward: pick any perpendicular axis.
-        u0 = if f[0].abs() < 0.9 { [1.0, 0.0, 0.0] } else { [0.0, 1.0, 0.0] };
+        u0 = if f[0].abs() < 0.9 {
+            [1.0, 0.0, 0.0]
+        } else {
+            [0.0, 1.0, 0.0]
+        };
         r = cross(f, u0);
     }
     let r = normalize(r)?;
@@ -299,7 +351,11 @@ fn horn_frame(f: [f32; 3], up: [f32; 3]) -> Option<([f32; 3], [f32; 3])> {
 }
 
 fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
-    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
 }
 
 fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {

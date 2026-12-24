@@ -70,7 +70,9 @@ pub struct PatchBayBus {
 impl PatchBayBus {
     /// An empty bus with room for [`MAX_PULLS_PER_OUTPUT`] taps (allocates).
     pub fn new() -> Self {
-        Self { taps: Vec::with_capacity(MAX_PULLS_PER_OUTPUT) }
+        Self {
+            taps: Vec::with_capacity(MAX_PULLS_PER_OUTPUT),
+        }
     }
 }
 
@@ -124,7 +126,11 @@ impl PatchBayNode {
 
     /// Set the attack/release ramp in milliseconds at `sample_rate`.
     pub fn set_ramp_ms(&mut self, ms: f32, sample_rate: f32) {
-        let s = if ms.is_finite() && sample_rate.is_finite() { (ms.max(0.0) * 0.001 * sample_rate).round() } else { 0.0 };
+        let s = if ms.is_finite() && sample_rate.is_finite() {
+            (ms.max(0.0) * 0.001 * sample_rate).round()
+        } else {
+            0.0
+        };
         self.ramp_samples = s as u32;
     }
 
@@ -201,7 +207,9 @@ impl PatchBayNode {
     /// `false` (and does nothing) only if the bus is full of live taps.
     pub fn set_pull(&mut self, output: usize, entry: PatchEntry) -> bool {
         let (ramp, rendered) = (self.ramp_samples, self.rendered);
-        let Some(bus) = self.outputs.get_mut(output) else { return false };
+        let Some(bus) = self.outputs.get_mut(output) else {
+            return false;
+        };
         if let Some(t) = bus
             .taps
             .iter_mut()
@@ -246,7 +254,9 @@ impl PatchBayNode {
     /// match.
     pub fn remove_pull(&mut self, output: usize, source_idx: usize, channel: usize) {
         let (ramp, rendered) = (self.ramp_samples, self.rendered);
-        let Some(bus) = self.outputs.get_mut(output) else { return };
+        let Some(bus) = self.outputs.get_mut(output) else {
+            return;
+        };
         for t in bus
             .taps
             .iter_mut()
@@ -259,9 +269,17 @@ impl PatchBayNode {
     }
 
     /// Glide the linear gain of an existing (not fading-out) pull. No-op if absent.
-    pub fn set_pull_gain(&mut self, output: usize, source_idx: usize, channel: usize, gain_linear: f32) {
+    pub fn set_pull_gain(
+        &mut self,
+        output: usize,
+        source_idx: usize,
+        channel: usize,
+        gain_linear: f32,
+    ) {
         let (ramp, rendered) = (self.ramp_samples, self.rendered);
-        let Some(bus) = self.outputs.get_mut(output) else { return };
+        let Some(bus) = self.outputs.get_mut(output) else {
+            return;
+        };
         if let Some(t) = bus
             .taps
             .iter_mut()
@@ -280,7 +298,11 @@ impl PatchBayNode {
                 bus.taps
                     .iter()
                     .filter(|t| !t.removing)
-                    .map(|t| PatchEntry { source_idx: t.source_idx, channel: t.channel, gain_linear: t.target })
+                    .map(|t| PatchEntry {
+                        source_idx: t.source_idx,
+                        channel: t.channel,
+                        gain_linear: t.target,
+                    })
                     .collect()
             })
             .unwrap_or_default()
@@ -288,7 +310,9 @@ impl PatchBayNode {
 
     /// Number of taps on an output still fading out.
     pub fn fading_pulls(&self, output: usize) -> usize {
-        self.outputs.get(output).map_or(0, |b| b.taps.iter().filter(|t| t.removing).count())
+        self.outputs
+            .get(output)
+            .map_or(0, |b| b.taps.iter().filter(|t| t.removing).count())
     }
 
     /// Mix all taps into the output busses. ZERO ALLOCATION.
@@ -328,7 +352,11 @@ impl PatchBayNode {
                     for i in 0..r {
                         out_ch[i] += s[i] * (t.gain + t.step * (i + 1) as f32);
                     }
-                    let g = if r as u32 == t.remaining { t.target } else { t.gain + t.step * r as f32 };
+                    let g = if r as u32 == t.remaining {
+                        t.target
+                    } else {
+                        t.gain + t.step * r as f32
+                    };
                     if g != 0.0 {
                         for i in r..n {
                             out_ch[i] += s[i] * g;
