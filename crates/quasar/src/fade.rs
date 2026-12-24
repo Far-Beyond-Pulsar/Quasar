@@ -107,6 +107,7 @@ impl Course {
 /// The level of a voice from block to block.
 pub(crate) struct Level {
     now: f32,
+    begun: bool,
     course: Option<Course>,
     /// The one that is to come.
     next: Option<Fade>,
@@ -138,6 +139,7 @@ impl Level {
         let fades = fade_in > RAMP;
         Self {
             now: if fades { 0.0 } else { course.to },
+            begun: false,
             course: fades.then_some(course),
             next: None,
             seen: 0,
@@ -180,12 +182,25 @@ impl Level {
     /// goes at `pitch`; `first` is where that begins to be heard.
     pub fn play(&mut self, position: f64, first: f64, pitch: f32) -> Slope {
         let until = |at: f64| (at - position) / f64::from(pitch);
-        let from = self.now;
         // One that fades in does so from its first sample on.
         let mut corner = until(first).round().clamp(0.0, BLOCK as f64) as usize;
         if corner == BLOCK {
-            return Slope::even(from);
+            return Slope::even(self.now);
         }
+        // What it was told for before its first sample is how it starts.
+        if !std::mem::replace(&mut self.begun, true)
+            && let Some(next) = self
+                .next
+                .take_if(|next| next.at.is_none_or(|at| at * f64::from(RATE) <= first))
+        {
+            let to = Course::new(0.0, next.to, 0.0, false).to;
+            match &mut self.course {
+                Some(course) => course.to = to,
+                None => self.now = to,
+            }
+            self.ended |= next.ends;
+        }
+        let from = self.now;
         let mut middle = from;
         if let Some(next) = self.next {
             let left = next.at.map_or(0.0, |at| until(at * f64::from(RATE)));
@@ -300,6 +315,22 @@ mod tests {
         assert_eq!(all.last(), Some(&0.25));
         level.look(&control);
         assert_eq!(level.next, None);
+    }
+
+    #[test]
+    fn what_it_was_told_before_it_begins_is_how_it_starts() {
+        let control = FadeControl::default();
+        let mut level = Level::new(0.0, 0.0);
+        control.set(fade(0.5, 1.0, None));
+        level.look(&control);
+        // It begins in the second block.
+        let start = (2 * BLOCK - 10) as f64;
+        for at in 0..3 {
+            let mut block = [1.0; BLOCK];
+            let position = (at * BLOCK) as f64 - start;
+            level.play(position, 0.0, 1.0).shape(&mut block);
+            assert_eq!(block[BLOCK - 1], if at == 0 { 0.0 } else { 0.5 });
+        }
     }
 
     #[test]

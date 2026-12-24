@@ -188,7 +188,8 @@ impl VoiceControl {
     /// the sound is at an exact place. It goes there from what it is then.
     ///
     /// The last one that was asked for counts: one that has yet to begin does
-    /// not happen. Ask from one thread at a time. Nothing comes after a
+    /// not happen. One for before the sound's first sample is how it starts.
+    /// Ask from one thread at a time. Nothing comes after a
     /// [`stop`](Self::stop).
     pub fn fade(&self, fade: Fade) {
         self.fade.set(fade);
