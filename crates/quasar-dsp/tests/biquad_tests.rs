@@ -33,10 +33,7 @@ fn butterworth4_lowpass_at_120hz() {
         [a, b]
     };
     assert!(gain_db(&mut make(), 60.0).abs() < 0.3);
-    assert!(
-        (gain_db(&mut make(), 120.0) + 3.0).abs() < 0.5,
-        "-3 dB corner"
-    );
+    assert!((gain_db(&mut make(), 120.0) + 3.0).abs() < 0.5, "-3 dB corner");
     let hf = gain_db(&mut make(), 1000.0);
     assert!(hf < -60.0, "1 kHz only {hf} dB down");
 }
@@ -46,10 +43,7 @@ fn peaking_hits_its_gain_at_the_centre_and_is_flat_far_away() {
     for &g in &[-9.0f32, -3.0, 6.0] {
         let mut f = [BiquadFilter::new()];
         f[0].set_peaking(7000.0, 2.5, g, SR);
-        assert!(
-            (gain_db(&mut f, 7000.0) - g).abs() < 0.2,
-            "centre gain for {g} dB"
-        );
+        assert!((gain_db(&mut f, 7000.0) - g).abs() < 0.2, "centre gain for {g} dB");
         let mut f = [BiquadFilter::new()];
         f[0].set_peaking(7000.0, 2.5, g, SR);
         assert!(gain_db(&mut f, 100.0).abs() < 0.2);
@@ -68,10 +62,7 @@ fn high_shelf_reaches_its_gain_above_the_corner() {
         assert!(gain_db(&mut f, 100.0).abs() < 0.2, "lows untouched");
         let mut f = [BiquadFilter::new()];
         f[0].set_high_shelf(4000.0, g, SR);
-        assert!(
-            (gain_db(&mut f, 16000.0) - g).abs() < 0.6,
-            "highs at {g} dB"
-        );
+        assert!((gain_db(&mut f, 16000.0) - g).abs() < 0.6, "highs at {g} dB");
     }
 }
 

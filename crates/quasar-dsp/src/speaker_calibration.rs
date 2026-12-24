@@ -52,21 +52,11 @@ pub const DEFAULT_MAX_DELAY_SECS: f32 = 0.05;
 pub enum EqBand {
     Off,
     /// Bell: `gain_db` at `hz`, bandwidth from `q`.
-    Peaking {
-        hz: f32,
-        q: f32,
-        gain_db: f32,
-    },
+    Peaking { hz: f32, q: f32, gain_db: f32 },
     /// `gain_db` below `hz`.
-    LowShelf {
-        hz: f32,
-        gain_db: f32,
-    },
+    LowShelf { hz: f32, gain_db: f32 },
     /// `gain_db` above `hz`.
-    HighShelf {
-        hz: f32,
-        gain_db: f32,
-    },
+    HighShelf { hz: f32, gain_db: f32 },
 }
 
 /// Calibration of one output channel.
@@ -83,12 +73,7 @@ pub struct ChannelCalibration {
 
 impl Default for ChannelCalibration {
     fn default() -> Self {
-        Self {
-            delay_samples: 0.0,
-            gain_db: 0.0,
-            highpass_hz: None,
-            eq: [EqBand::Off; MAX_EQ_BANDS],
-        }
+        Self { delay_samples: 0.0, gain_db: 0.0, highpass_hz: None, eq: [EqBand::Off; MAX_EQ_BANDS] }
     }
 }
 
@@ -111,17 +96,9 @@ impl std::fmt::Display for CalibrationError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             CalibrationError::BadChannelCount(n) => write!(f, "invalid channel count {n}"),
-            CalibrationError::ChannelMismatch { given, expected } => write!(
-                f,
-                "configuration has {given} channels, stage has {expected}"
-            ),
-            CalibrationError::BadDistance(i) => {
-                write!(f, "distance of channel {i} is not a positive finite number")
-            }
-            CalibrationError::DelayTooLong { needed, max } => write!(
-                f,
-                "delay of {needed} samples exceeds the stage maximum {max}"
-            ),
+            CalibrationError::ChannelMismatch { given, expected } => write!(f, "configuration has {given} channels, stage has {expected}"),
+            CalibrationError::BadDistance(i) => write!(f, "distance of channel {i} is not a positive finite number"),
+            CalibrationError::DelayTooLong { needed, max } => write!(f, "delay of {needed} samples exceeds the stage maximum {max}"),
             CalibrationError::BadParameter(c) => write!(f, "parameter of channel {c} out of range"),
         }
     }
@@ -140,10 +117,7 @@ pub struct CalibrationConfig {
 impl CalibrationConfig {
     /// A flat (transparent) configuration for `n` channels.
     pub fn flat(n: usize) -> Self {
-        Self {
-            channels: vec![ChannelCalibration::default(); n],
-            ramp_ms: DEFAULT_CALIBRATION_RAMP_MS,
-        }
+        Self { channels: vec![ChannelCalibration::default(); n], ramp_ms: DEFAULT_CALIBRATION_RAMP_MS }
     }
 
     /// Auto-align from the distances (m) of the speakers to the sweet spot. `speed_of_sound` in
@@ -160,11 +134,7 @@ impl CalibrationConfig {
         if n == 0 || n > MAX_AUDIO_CHANNELS {
             return Err(CalibrationError::BadChannelCount(n));
         }
-        if !(speed_of_sound.is_finite()
-            && speed_of_sound > 0.0
-            && level_exponent.is_finite()
-            && sample_rate > 0.0)
-        {
+        if !(speed_of_sound.is_finite() && speed_of_sound > 0.0 && level_exponent.is_finite() && sample_rate > 0.0) {
             return Err(CalibrationError::BadParameter(0));
         }
         for (i, &d) in distances_m.iter().enumerate() {
@@ -178,10 +148,7 @@ impl CalibrationConfig {
             c.delay_samples = (dmax - d) / speed_of_sound * sample_rate;
             c.gain_db = 20.0 * (d / dmax).powf(level_exponent).log10();
             if c.delay_samples > max_delay_samples {
-                return Err(CalibrationError::DelayTooLong {
-                    needed: c.delay_samples,
-                    max: max_delay_samples,
-                });
+                return Err(CalibrationError::DelayTooLong { needed: c.delay_samples, max: max_delay_samples });
             }
         }
         Ok(cfg)
@@ -195,36 +162,21 @@ impl CalibrationConfig {
         for (i, c) in self.channels.iter().enumerate() {
             let bad = !(c.delay_samples.is_finite() && c.delay_samples >= 0.0)
                 || !(c.gain_db.is_finite() && (-60.0..=12.0).contains(&c.gain_db))
-                || c.highpass_hz
-                    .map_or(false, |h| !(h.is_finite() && (10.0..=500.0).contains(&h)))
+                || c.highpass_hz.map_or(false, |h| !(h.is_finite() && (10.0..=500.0).contains(&h)))
                 || c.eq.iter().any(|b| match *b {
                     EqBand::Off => false,
                     EqBand::Peaking { hz, q, gain_db } => {
-                        !(hz.is_finite()
-                            && hz > 10.0
-                            && hz < nyq * 0.95
-                            && q.is_finite()
-                            && q > 0.1
-                            && q < 20.0
-                            && gain_db.is_finite()
-                            && gain_db.abs() <= 24.0)
+                        !(hz.is_finite() && hz > 10.0 && hz < nyq * 0.95 && q.is_finite() && q > 0.1 && q < 20.0 && gain_db.is_finite() && gain_db.abs() <= 24.0)
                     }
                     EqBand::LowShelf { hz, gain_db } | EqBand::HighShelf { hz, gain_db } => {
-                        !(hz.is_finite()
-                            && hz > 10.0
-                            && hz < nyq * 0.95
-                            && gain_db.is_finite()
-                            && gain_db.abs() <= 24.0)
+                        !(hz.is_finite() && hz > 10.0 && hz < nyq * 0.95 && gain_db.is_finite() && gain_db.abs() <= 24.0)
                     }
                 });
             if bad {
                 return Err(CalibrationError::BadParameter(i));
             }
             if c.delay_samples > max_delay {
-                return Err(CalibrationError::DelayTooLong {
-                    needed: c.delay_samples,
-                    max: max_delay,
-                });
+                return Err(CalibrationError::DelayTooLong { needed: c.delay_samples, max: max_delay });
             }
         }
         Ok(())
@@ -251,16 +203,10 @@ struct BiquadFilterCopy {
 }
 
 impl BiquadFilterCopy {
-    const IDENT: Self = Self {
-        b: [1.0, 0.0, 0.0, 0.0, 0.0],
-        z: [0.0; 4],
-    };
+    const IDENT: Self = Self { b: [1.0, 0.0, 0.0, 0.0, 0.0], z: [0.0; 4] };
 
     fn from_filter(f: &BiquadFilter) -> Self {
-        Self {
-            b: f.coefficients(),
-            z: [0.0; 4],
-        }
+        Self { b: f.coefficients(), z: [0.0; 4] }
     }
 
     #[inline]
@@ -343,11 +289,7 @@ pub struct SpeakerCalibration {
 impl SpeakerCalibration {
     /// Stage for `channels` channels, starting FLAT (bit-exact pass-through), able to delay up
     /// to `max_delay_secs`. Allocates the delay lines.
-    pub fn new(
-        sample_rate: f32,
-        channels: usize,
-        max_delay_secs: f32,
-    ) -> Result<Self, CalibrationError> {
+    pub fn new(sample_rate: f32, channels: usize, max_delay_secs: f32) -> Result<Self, CalibrationError> {
         if channels == 0 || channels > MAX_AUDIO_CHANNELS {
             return Err(CalibrationError::BadChannelCount(channels));
         }
@@ -359,14 +301,7 @@ impl SpeakerCalibration {
             })
             .collect::<Vec<_>>();
         let max_delay = chans[0].line.max_samples().saturating_sub(4) as f32;
-        Ok(Self {
-            sample_rate,
-            max_delay,
-            chans,
-            fading: false,
-            fade_pos: 0,
-            fade_len: 1,
-        })
+        Ok(Self { sample_rate, max_delay, chans, fading: false, fade_pos: 0, fade_len: 1 })
     }
 
     /// Number of channels.
@@ -388,10 +323,7 @@ impl SpeakerCalibration {
     /// chain that is running now. Never allocates.
     pub fn set_config(&mut self, cfg: &CalibrationConfig) -> Result<(), CalibrationError> {
         if cfg.channels.len() != self.chans.len() {
-            return Err(CalibrationError::ChannelMismatch {
-                given: cfg.channels.len(),
-                expected: self.chans.len(),
-            });
+            return Err(CalibrationError::ChannelMismatch { given: cfg.channels.len(), expected: self.chans.len() });
         }
         cfg.validate(self.sample_rate, self.max_delay)?;
         for st in self.chans.iter_mut() {
@@ -465,12 +397,7 @@ mod tests {
 
     const SR: f32 = 48_000.0;
 
-    fn run(
-        cal: &mut SpeakerCalibration,
-        chans: usize,
-        input: &[f32],
-        block: usize,
-    ) -> Vec<Vec<f32>> {
+    fn run(cal: &mut SpeakerCalibration, chans: usize, input: &[f32], block: usize) -> Vec<Vec<f32>> {
         let mut out = vec![Vec::new(); chans];
         for chunk in input.chunks(block) {
             let mut b = AudioBuffer::new(chans as u16, chunk.len() as u16);
@@ -491,13 +418,9 @@ mod tests {
 
     fn sine_gain_db(cal: &mut SpeakerCalibration, hz: f32) -> f32 {
         let n = 2 * 48_000;
-        let x: Vec<f32> = (0..n)
-            .map(|i| (2.0 * std::f64::consts::PI * hz as f64 * i as f64 / SR as f64).sin() as f32)
-            .collect();
+        let x: Vec<f32> = (0..n).map(|i| (2.0 * std::f64::consts::PI * hz as f64 * i as f64 / SR as f64).sin() as f32).collect();
         let y = run(cal, 1, &x, 256);
-        let rms = |v: &[f32]| {
-            (v.iter().map(|&s| (s as f64).powi(2)).sum::<f64>() / v.len() as f64).sqrt()
-        };
+        let rms = |v: &[f32]| (v.iter().map(|&s| (s as f64).powi(2)).sum::<f64>() / v.len() as f64).sqrt();
         (20.0 * (rms(&y[0][n / 2..]) / rms(&x[n / 2..])).log10()) as f32
     }
 
@@ -528,13 +451,7 @@ mod tests {
             // Centroid of the impulse response = arrival time in samples after the physical
             // propagation delay is added.
             let sum: f64 = y[c].iter().map(|&v| v as f64).sum();
-            let centroid: f64 = y[c]
-                .iter()
-                .enumerate()
-                .map(|(i, &v)| i as f64 * v as f64)
-                .sum::<f64>()
-                / sum
-                - 500.0;
+            let centroid: f64 = y[c].iter().enumerate().map(|(i, &v)| i as f64 * v as f64).sum::<f64>() / sum - 500.0;
             let arrival = centroid + d as f64 / 343.0 * SR as f64;
             // Level at the sweet spot: DC gain of the chain times the 1/r free-field decay.
             let level = sum / d as f64;
@@ -545,18 +462,14 @@ mod tests {
             let _ = dmax;
         }
         let spread_db = 20.0 * (l_max / l_min).log10();
-        eprintln!(
-            "arrival spread {:.4} samples, level spread {spread_db:.4} dB",
-            t_max - t_min
-        );
+        eprintln!("arrival spread {:.4} samples, level spread {spread_db:.4} dB", t_max - t_min);
         assert!(t_max - t_min < 1.0, "arrival spread {}", t_max - t_min);
         assert!(spread_db < 0.1, "level spread {spread_db} dB");
     }
 
     #[test]
     fn farthest_speaker_is_the_reference() {
-        let cfg =
-            CalibrationConfig::from_distances(&[1.0, 4.0, 2.0], SR, 343.0, 1.0, 5000.0).unwrap();
+        let cfg = CalibrationConfig::from_distances(&[1.0, 4.0, 2.0], SR, 343.0, 1.0, 5000.0).unwrap();
         assert_eq!(cfg.channels[1].delay_samples, 0.0);
         assert_eq!(cfg.channels[1].gain_db, 0.0);
         assert!(cfg.channels[0].delay_samples > cfg.channels[2].delay_samples);
@@ -571,23 +484,10 @@ mod tests {
     #[test]
     fn eq_bands_have_the_requested_response() {
         let mut c = ChannelCalibration::default();
-        c.eq[0] = EqBand::Peaking {
-            hz: 1000.0,
-            q: 1.0,
-            gain_db: 6.0,
-        };
-        c.eq[1] = EqBand::LowShelf {
-            hz: 200.0,
-            gain_db: -4.0,
-        };
-        c.eq[2] = EqBand::HighShelf {
-            hz: 6000.0,
-            gain_db: 3.0,
-        };
-        let cfg = CalibrationConfig {
-            channels: vec![c],
-            ramp_ms: 1.0,
-        };
+        c.eq[0] = EqBand::Peaking { hz: 1000.0, q: 1.0, gain_db: 6.0 };
+        c.eq[1] = EqBand::LowShelf { hz: 200.0, gain_db: -4.0 };
+        c.eq[2] = EqBand::HighShelf { hz: 6000.0, gain_db: 3.0 };
+        let cfg = CalibrationConfig { channels: vec![c], ramp_ms: 1.0 };
         let measure = |hz: f32| {
             let mut cal = SpeakerCalibration::new(SR, 1, 0.05).unwrap();
             cal.set_config(&cfg).unwrap();
@@ -605,19 +505,11 @@ mod tests {
         let mut c = ChannelCalibration::default();
         c.highpass_hz = Some(100.0);
         let mut cal = SpeakerCalibration::new(SR, 1, 0.05).unwrap();
-        cal.set_config(&CalibrationConfig {
-            channels: vec![c],
-            ramp_ms: 1.0,
-        })
-        .unwrap();
+        cal.set_config(&CalibrationConfig { channels: vec![c], ramp_ms: 1.0 }).unwrap();
         let at_corner = sine_gain_db(&mut cal, 100.0);
         assert!((at_corner + 3.01).abs() < 0.15, "{at_corner}");
         let mut cal = SpeakerCalibration::new(SR, 1, 0.05).unwrap();
-        cal.set_config(&CalibrationConfig {
-            channels: vec![c],
-            ramp_ms: 1.0,
-        })
-        .unwrap();
+        cal.set_config(&CalibrationConfig { channels: vec![c], ramp_ms: 1.0 }).unwrap();
         assert!(sine_gain_db(&mut cal, 2000.0).abs() < 0.05);
     }
 
@@ -626,35 +518,22 @@ mod tests {
         // 300 Hz sine; mid-stream switch to +10 ms delay, -10 dB, and a bell.
         let mut cal = SpeakerCalibration::new(SR, 1, 0.05).unwrap();
         let n = 48_000;
-        let x: Vec<f32> = (0..n)
-            .map(|i| 0.5 * (2.0 * std::f64::consts::PI * 300.0 * i as f64 / SR as f64).sin() as f32)
-            .collect();
+        let x: Vec<f32> = (0..n).map(|i| 0.5 * (2.0 * std::f64::consts::PI * 300.0 * i as f64 / SR as f64).sin() as f32).collect();
         let mut y = Vec::new();
         for (blk, chunk) in x.chunks(256).enumerate() {
             if blk == 60 {
                 let mut c = ChannelCalibration::default();
                 c.delay_samples = 480.0;
                 c.gain_db = -10.0;
-                c.eq[0] = EqBand::Peaking {
-                    hz: 300.0,
-                    q: 2.0,
-                    gain_db: 6.0,
-                };
-                cal.set_config(&CalibrationConfig {
-                    channels: vec![c],
-                    ramp_ms: 50.0,
-                })
-                .unwrap();
+                c.eq[0] = EqBand::Peaking { hz: 300.0, q: 2.0, gain_db: 6.0 };
+                cal.set_config(&CalibrationConfig { channels: vec![c], ramp_ms: 50.0 }).unwrap();
             }
             let mut b = AudioBuffer::new(1, chunk.len() as u16);
             b.channel_mut(0).copy_from_slice(chunk);
             cal.process(&mut b);
             y.extend_from_slice(b.channel(0));
         }
-        let max_jump = y
-            .windows(2)
-            .map(|w| (w[1] - w[0]).abs())
-            .fold(0.0f32, f32::max);
+        let max_jump = y.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0f32, f32::max);
         let plain = 0.5 * 2.0 * std::f32::consts::PI * 300.0 / SR;
         eprintln!("max sample jump {max_jump:.4}, plain sine slope {plain:.4}");
         assert!(max_jump < 1.5 * plain, "click: {max_jump}");
@@ -664,25 +543,15 @@ mod tests {
     #[test]
     fn invalid_configurations_are_rejected_and_change_nothing() {
         let mut cal = SpeakerCalibration::new(SR, 2, 0.05).unwrap();
-        assert!(matches!(
-            cal.set_config(&CalibrationConfig::flat(3)),
-            Err(CalibrationError::ChannelMismatch { .. })
-        ));
+        assert!(matches!(cal.set_config(&CalibrationConfig::flat(3)), Err(CalibrationError::ChannelMismatch { .. })));
         let mut cfg = CalibrationConfig::flat(2);
         cfg.channels[1].gain_db = 40.0;
         assert_eq!(cal.set_config(&cfg), Err(CalibrationError::BadParameter(1)));
         let mut cfg = CalibrationConfig::flat(2);
         cfg.channels[0].delay_samples = 1e6;
-        assert!(matches!(
-            cal.set_config(&cfg),
-            Err(CalibrationError::DelayTooLong { .. })
-        ));
+        assert!(matches!(cal.set_config(&cfg), Err(CalibrationError::DelayTooLong { .. })));
         let mut cfg = CalibrationConfig::flat(2);
-        cfg.channels[0].eq[0] = EqBand::Peaking {
-            hz: f32::NAN,
-            q: 1.0,
-            gain_db: 3.0,
-        };
+        cfg.channels[0].eq[0] = EqBand::Peaking { hz: f32::NAN, q: 1.0, gain_db: 3.0 };
         assert!(cal.set_config(&cfg).is_err());
         assert!(!cal.is_fading());
     }

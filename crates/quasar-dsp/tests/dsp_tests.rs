@@ -1,8 +1,8 @@
 use quasar_core::bands::Band8;
 use quasar_dsp::audio_buffer::AudioBuffer;
-use quasar_dsp::biquad::BiquadFilter;
 use quasar_dsp::fractional_delay::HermiteInterpolatingDelayLine;
 use quasar_dsp::late_reverb::FdnReverbNode;
+use quasar_dsp::biquad::BiquadFilter;
 
 // ── audio_buffer_new ──────────────────────────────────────────────────
 
@@ -112,10 +112,7 @@ fn hermite_delay_impulse_response() {
         dl.push(0.0);
     }
 
-    assert!(
-        (dl.tap(delay) - 1.0).abs() < 1e-6,
-        "impulse at integer delay"
-    );
+    assert!((dl.tap(delay) - 1.0).abs() < 1e-6, "impulse at integer delay");
     assert!(dl.tap(delay - 1.0).abs() < 1e-6);
     assert!(dl.tap(delay + 1.0).abs() < 1e-6);
 }
@@ -135,10 +132,7 @@ fn hermite_delay_fractional() {
     // Catmull-Rom of a unit impulse at the next-older neighbour, t = 0.5:
     // h01(0.5) + h10(0.5) * 0.5 = 0.5 + 0.125 * 0.5.
     let output = dl.tap(100.5);
-    assert!(
-        (output - 0.5625).abs() < 1e-5,
-        "expected 0.5625, got {output}"
-    );
+    assert!((output - 0.5625).abs() < 1e-5, "expected 0.5625, got {output}");
 }
 
 // ── hermite_delay_accuracy ────────────────────────────────────────────
@@ -215,11 +209,9 @@ fn biquad_filter_response() {
     let dc_in = vec![1.0; 256];
     let dc_out: Vec<f32> = dc_in.iter().map(|&s| filter.process(s)).collect();
     let dc_gain = dc_out[dc_out.len() - 1];
-    assert!(
-        (dc_gain - 1.0).abs() < 0.05,
-        "DC gain should be ~1.0, got {dc_gain}"
-    );
+    assert!((dc_gain - 1.0).abs() < 0.05, "DC gain should be ~1.0, got {dc_gain}");
 }
+
 
 // ── fdn_reverb_stability ──────────────────────────────────────────────
 
@@ -283,8 +275,5 @@ fn fdn_t60_approximation() {
     // The first block includes the dry impulse, so this is a coarse bound (the
     // current FDN measures ~-80 dB here); exact T60 accuracy belongs to the
     // reverb work, not this test.
-    assert!(
-        db_drop < -40.0,
-        "energy should decay by 1 s (drop={db_drop:.1} dB)"
-    );
+    assert!(db_drop < -40.0, "energy should decay by 1 s (drop={db_drop:.1} dB)");
 }

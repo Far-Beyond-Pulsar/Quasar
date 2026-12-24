@@ -37,10 +37,7 @@ pub const DEFAULT_MATRIX_RAMP_MS: f32 = 10.0;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MatrixError {
     /// No standard conversion is defined between the two layouts (channel counts shown).
-    UnsupportedConversion {
-        from_channels: usize,
-        to_channels: usize,
-    },
+    UnsupportedConversion { from_channels: usize, to_channels: usize },
     /// A channel count is zero or above [`MAX_AUDIO_CHANNELS`].
     BadChannelCount(usize),
     /// A matrix slice does not hold `out * in` gains (given, expected).
@@ -50,21 +47,11 @@ pub enum MatrixError {
 impl std::fmt::Display for MatrixError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            MatrixError::UnsupportedConversion {
-                from_channels,
-                to_channels,
-            } => {
-                write!(
-                    f,
-                    "no standard conversion from {from_channels} to {to_channels} channels"
-                )
+            MatrixError::UnsupportedConversion { from_channels, to_channels } => {
+                write!(f, "no standard conversion from {from_channels} to {to_channels} channels")
             }
-            MatrixError::BadChannelCount(n) => {
-                write!(f, "invalid channel count {n} (1..={MAX_AUDIO_CHANNELS})")
-            }
-            MatrixError::BadShape { given, expected } => {
-                write!(f, "matrix has {given} gains, expected {expected}")
-            }
+            MatrixError::BadChannelCount(n) => write!(f, "invalid channel count {n} (1..={MAX_AUDIO_CHANNELS})"),
+            MatrixError::BadShape { given, expected } => write!(f, "matrix has {given} gains, expected {expected}"),
         }
     }
 }
@@ -125,23 +112,14 @@ fn matmul(a: &[f32], m: usize, n: usize, b: &[f32], p: usize) -> Vec<f32> {
 pub fn downmix_gains(from: &SpeakerLayout, to: &SpeakerLayout) -> Result<Vec<f32>, MatrixError> {
     use SpeakerLayout::*;
     let (nf, nt) = (layout_channel_count(from), layout_channel_count(to));
-    let ident = |n: usize| {
-        (0..n * n)
-            .map(|i| if i % (n + 1) == 0 { 1.0 } else { 0.0 })
-            .collect::<Vec<f32>>()
-    };
+    let ident = |n: usize| (0..n * n).map(|i| if i % (n + 1) == 0 { 1.0 } else { 0.0 }).collect::<Vec<f32>>();
     match (from, to) {
-        (Stereo, Stereo) | (Quad, Quad) | (Surround51, Surround51) | (Surround714, Surround714) => {
-            Ok(ident(nf))
-        }
+        (Stereo, Stereo) | (Quad, Quad) | (Surround51, Surround51) | (Surround714, Surround714) => Ok(ident(nf)),
         (Surround714, Surround51) => Ok(M71_TO_51.to_vec()),
         (Surround51, Stereo) => Ok(M51_TO_20.to_vec()),
         (Quad, Stereo) => Ok(MQUAD_TO_20.to_vec()),
         (Surround714, Stereo) => Ok(matmul(&M51_TO_20, 2, 6, &M71_TO_51, 8)),
-        _ => Err(MatrixError::UnsupportedConversion {
-            from_channels: nf,
-            to_channels: nt,
-        }),
+        _ => Err(MatrixError::UnsupportedConversion { from_channels: nf, to_channels: nt }),
     }
 }
 
@@ -162,12 +140,7 @@ pub struct ChannelMatrix {
 impl ChannelMatrix {
     /// Silent `in_channels` -> `out_channels` matrix (all gains 0) with a ramp of `ramp_ms` at
     /// `sample_rate`. Allocates.
-    pub fn new(
-        in_channels: usize,
-        out_channels: usize,
-        sample_rate: f32,
-        ramp_ms: f32,
-    ) -> Result<Self, MatrixError> {
+    pub fn new(in_channels: usize, out_channels: usize, sample_rate: f32, ramp_ms: f32) -> Result<Self, MatrixError> {
         for n in [in_channels, out_channels] {
             if n == 0 || n > MAX_AUDIO_CHANNELS {
                 return Err(MatrixError::BadChannelCount(n));
@@ -192,19 +165,9 @@ impl ChannelMatrix {
 
     /// Matrix of the standard downmix `from` -> `to` ([`downmix_gains`]), starting AT the target
     /// (no ramp from silence). Allocates.
-    pub fn from_downmix(
-        from: &SpeakerLayout,
-        to: &SpeakerLayout,
-        sample_rate: f32,
-        ramp_ms: f32,
-    ) -> Result<Self, MatrixError> {
+    pub fn from_downmix(from: &SpeakerLayout, to: &SpeakerLayout, sample_rate: f32, ramp_ms: f32) -> Result<Self, MatrixError> {
         let gains = downmix_gains(from, to)?;
-        let mut m = Self::new(
-            layout_channel_count(from),
-            layout_channel_count(to),
-            sample_rate,
-            ramp_ms,
-        )?;
+        let mut m = Self::new(layout_channel_count(from), layout_channel_count(to), sample_rate, ramp_ms)?;
         m.set_matrix_immediate(&gains)?;
         Ok(m)
     }
@@ -268,11 +231,7 @@ impl ChannelMatrix {
     /// Ramp to the standard downmix `from` -> `to` (channel counts must equal this matrix's).
     /// Allocates (builds the preset): call from the API thread and hand the result over, or use
     /// [`set_matrix`](Self::set_matrix) with a prepared slice on the audio thread.
-    pub fn switch_downmix(
-        &mut self,
-        from: &SpeakerLayout,
-        to: &SpeakerLayout,
-    ) -> Result<(), MatrixError> {
+    pub fn switch_downmix(&mut self, from: &SpeakerLayout, to: &SpeakerLayout) -> Result<(), MatrixError> {
         let gains = downmix_gains(from, to)?;
         self.set_matrix(&gains)
     }
@@ -280,10 +239,7 @@ impl ChannelMatrix {
     fn check(&self, gains: &[f32]) -> Result<(), MatrixError> {
         let expected = self.in_ch * self.out_ch;
         if gains.len() != expected {
-            return Err(MatrixError::BadShape {
-                given: gains.len(),
-                expected,
-            });
+            return Err(MatrixError::BadShape { given: gains.len(), expected });
         }
         Ok(())
     }
@@ -328,9 +284,7 @@ impl ChannelMatrix {
     }
 
     fn run(&mut self, input: &AudioBuffer, output: &mut AudioBuffer, add: bool) {
-        let n = (input.samples() as usize)
-            .min(output.samples() as usize)
-            .min(DEFAULT_BLOCK_SIZE);
+        let n = (input.samples() as usize).min(output.samples() as usize).min(DEFAULT_BLOCK_SIZE);
         let in_ch = self.in_ch.min(input.channels() as usize);
         let out_ch = self.out_ch.min(output.channels() as usize);
         let row = self.in_ch;
@@ -349,11 +303,7 @@ impl ChannelMatrix {
                 }
                 if ramp < n {
                     // The ramp ended inside the block (or none is running): the target.
-                    let g = if self.remaining > 0 {
-                        self.tgt[idx]
-                    } else {
-                        g0
-                    };
+                    let g = if self.remaining > 0 { self.tgt[idx] } else { g0 };
                     if g != 0.0 {
                         for j in ramp..n {
                             dst[j] += src[j] * g;

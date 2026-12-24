@@ -1,6 +1,8 @@
 //! Constant-power VBAP panner tests (`quasar_dsp::vbap`).
 
-use quasar_dsp::layout::{layout_lfe, layout_panner, layout_positions, SpeakerLayout};
+use quasar_dsp::layout::{
+    layout_lfe, layout_panner, layout_positions, SpeakerLayout,
+};
 use quasar_dsp::vbap::VbapPanner;
 use std::f32::consts::PI;
 
@@ -88,15 +90,8 @@ fn constant_power_everywhere() {
             let mut el = -PI / 2.0;
             while el <= PI / 2.0 + 1e-6 {
                 let g = gains_of(&p, az, el, pos.len());
-                assert!(
-                    g.iter().all(|x| *x >= 0.0 && x.is_finite()),
-                    "{name}: bad gain at az={az} el={el}: {g:?}"
-                );
-                assert!(
-                    (power(&g) - 1.0).abs() < 1e-4,
-                    "{name}: power {} at az={az} el={el}",
-                    power(&g)
-                );
+                assert!(g.iter().all(|x| *x >= 0.0 && x.is_finite()), "{name}: bad gain at az={az} el={el}: {g:?}");
+                assert!((power(&g) - 1.0).abs() < 1e-4, "{name}: power {} at az={az} el={el}", power(&g));
                 el += deg(7.0);
             }
             az += deg(1.3);
@@ -151,24 +146,16 @@ fn gains_are_continuous_over_az_and_el() {
             let a = gains_of(&p, -PI, deg(el), n);
             let b = gains_of(&p, PI, deg(el), n);
             for k in 0..n {
-                assert!(
-                    (a[k] - b[k]).abs() < 1e-3,
-                    "{name}: wrap seam slot {k} el={el}"
-                );
+                assert!((a[k] - b[k]).abs() < 1e-3, "{name}: wrap seam slot {k} el={el}");
             }
         }
-        for &az in &[
-            -170.0f32, -120.0, -90.0, -30.0, 0.0, 30.0, 119.9, 150.0, 180.0,
-        ] {
+        for &az in &[-170.0f32, -120.0, -90.0, -30.0, 0.0, 30.0, 119.9, 150.0, 180.0] {
             let mut prev = gains_of(&p, deg(az), -PI / 2.0, n);
             let mut el = -PI / 2.0 + step;
             while el <= PI / 2.0 {
                 let g = gains_of(&p, deg(az), el, n);
                 for k in 0..n {
-                    assert!(
-                        (g[k] - prev[k]).abs() < 0.05,
-                        "{name}: el jump on slot {k} at az={az} el={el}"
-                    );
+                    assert!((g[k] - prev[k]).abs() < 0.05, "{name}: el jump on slot {k} at az={az} el={el}");
                 }
                 prev = g;
                 el += step;
@@ -184,10 +171,7 @@ fn stereo_grazing_angle_has_no_cliff_and_center_is_constant_power() {
     let a = gains_of(&p, deg(119.9), 0.0, 2);
     let b = gains_of(&p, deg(120.1), 0.0, 2);
     for k in 0..2 {
-        assert!(
-            (a[k] - b[k]).abs() < 0.01,
-            "cliff at 120 deg: {a:?} vs {b:?}"
-        );
+        assert!((a[k] - b[k]).abs() < 0.01, "cliff at 120 deg: {a:?} vs {b:?}");
     }
     let c = gains_of(&p, 0.0, 0.0, 2);
     assert!((power(&c) - 1.0).abs() < 1e-5, "centre power {}", power(&c));
@@ -201,15 +185,8 @@ fn stereo_rear_is_audible_and_symmetric() {
     for &d in &[100.0f32, 135.0, 170.0, 180.0] {
         let r = gains_of(&p, deg(d), 0.0, 2);
         let l = gains_of(&p, deg(-d), 0.0, 2);
-        assert!(
-            (power(&r) - 1.0).abs() < 1e-4,
-            "rear {d} power {}",
-            power(&r)
-        );
-        assert!(
-            (r[0] - l[1]).abs() < 1e-4 && (r[1] - l[0]).abs() < 1e-4,
-            "asymmetric at {d}"
-        );
+        assert!((power(&r) - 1.0).abs() < 1e-4, "rear {d} power {}", power(&r));
+        assert!((r[0] - l[1]).abs() < 1e-4 && (r[1] - l[0]).abs() < 1e-4, "asymmetric at {d}");
     }
     let r = gains_of(&p, PI, 0.0, 2);
     assert!((r[0] - r[1]).abs() < 1e-4);
@@ -239,19 +216,9 @@ fn lfe_slot_is_always_silent() {
 fn surround714_slot_order_is_standard() {
     let (pos, lfe) = named(SpeakerLayout::Surround714);
     let p = VbapPanner::new(&pos, &lfe);
-    let peak = |g: &[f32]| {
-        g.iter()
-            .enumerate()
-            .max_by(|a, b| a.1.partial_cmp(b.1).unwrap())
-            .unwrap()
-            .0
-    };
+    let peak = |g: &[f32]| g.iter().enumerate().max_by(|a, b| a.1.partial_cmp(b.1).unwrap()).unwrap().0;
     assert_eq!(peak(&gains_of(&p, deg(150.0), 0.0, 8)), 5, "+150 deg => BR");
-    assert_eq!(
-        peak(&gains_of(&p, deg(-150.0), 0.0, 8)),
-        4,
-        "-150 deg => BL"
-    );
+    assert_eq!(peak(&gains_of(&p, deg(-150.0), 0.0, 8)), 4, "-150 deg => BL");
     assert_eq!(peak(&gains_of(&p, deg(90.0), 0.0, 8)), 7, "+90 deg => SR");
     assert_eq!(peak(&gains_of(&p, deg(-90.0), 0.0, 8)), 6, "-90 deg => SL");
     assert_eq!(peak(&gains_of(&p, 0.0, 0.0, 8)), 2, "front => C");
@@ -270,12 +237,7 @@ fn mono_and_empty_layouts() {
 
 #[test]
 fn layout_panner_matches_layout_outputs() {
-    for l in [
-        SpeakerLayout::Stereo,
-        SpeakerLayout::Quad,
-        SpeakerLayout::Surround51,
-        SpeakerLayout::Surround714,
-    ] {
+    for l in [SpeakerLayout::Stereo, SpeakerLayout::Quad, SpeakerLayout::Surround51, SpeakerLayout::Surround714] {
         assert_eq!(layout_panner(&l).num_outputs(), layout_positions(&l).len());
     }
 }
@@ -293,21 +255,13 @@ fn planar_elevation_is_ignored_inside_the_planar_band() {
     let a = gains_of(&p, deg(20.0), 0.0, 2);
     let b = gains_of(&p, deg(20.0), deg(4.0), 2);
     for k in 0..2 {
-        assert!(
-            (a[k] - b[k]).abs() < 1e-6,
-            "gain moved inside the planar band"
-        );
+        assert!((a[k] - b[k]).abs() < 1e-6, "gain moved inside the planar band");
     }
 }
 
 #[test]
 fn planar_elevation_widens_the_image_and_converges_at_the_poles() {
-    for l in [
-        SpeakerLayout::Stereo,
-        SpeakerLayout::Quad,
-        SpeakerLayout::Surround51,
-        SpeakerLayout::Surround714,
-    ] {
+    for l in [SpeakerLayout::Stereo, SpeakerLayout::Quad, SpeakerLayout::Surround51, SpeakerLayout::Surround714] {
         let (pos, lfe) = named(l);
         let m = active_count(&pos, &lfe) as f32;
         let p = VbapPanner::new(&pos, &lfe);
@@ -318,16 +272,9 @@ fn planar_elevation_widens_the_image_and_converges_at_the_poles() {
             while az <= PI {
                 let g = gains_of(&p, az, pole, n);
                 for k in 0..n {
-                    assert!(
-                        (g[k] - reference[k]).abs() < 1e-4,
-                        "pole gain depends on az (slot {k}, az {az})"
-                    );
+                    assert!((g[k] - reference[k]).abs() < 1e-4, "pole gain depends on az (slot {k}, az {az})");
                     if !lfe.contains(&k) {
-                        assert!(
-                            (g[k] - 1.0 / m.sqrt()).abs() < 1e-4,
-                            "pole gain {} != 1/sqrt(M)",
-                            g[k]
-                        );
+                        assert!((g[k] - 1.0 / m.sqrt()).abs() < 1e-4, "pole gain {} != 1/sqrt(M)", g[k]);
                     } else {
                         assert_eq!(g[k], 0.0);
                     }
@@ -360,14 +307,7 @@ fn dir3(az: f32, el: f32) -> [f32; 3] {
 
 /// 3D layout confined to a +-30 degree front sector (lower + upper row).
 fn front_only_3d() -> Vec<[f32; 3]> {
-    vec![
-        dir3(-30.0, 0.0),
-        dir3(30.0, 0.0),
-        dir3(0.0, 0.0),
-        dir3(-30.0, 35.0),
-        dir3(30.0, 35.0),
-        dir3(0.0, 35.0),
-    ]
+    vec![dir3(-30.0, 0.0), dir3(30.0, 0.0), dir3(0.0, 0.0), dir3(-30.0, 35.0), dir3(30.0, 35.0), dir3(0.0, 35.0)]
 }
 
 /// Front half dome: ear-level front half ring, an upper row and a zenith speaker.
@@ -390,12 +330,7 @@ fn half_dome() -> Vec<[f32; 3]> {
 fn max_sweep_step<F: Fn(f32, f32) -> Vec<f32>>(f: F) -> f32 {
     let step = deg(0.1);
     let mut worst = 0.0f32;
-    let diff = |a: &[f32], b: &[f32]| {
-        a.iter()
-            .zip(b)
-            .map(|(x, y)| (x - y).abs())
-            .fold(0.0f32, f32::max)
-    };
+    let diff = |a: &[f32], b: &[f32]| a.iter().zip(b).map(|(x, y)| (x - y).abs()).fold(0.0f32, f32::max);
     for &el in &[-85.0f32, -60.0, -30.0, -10.0, 0.0, 10.0, 30.0, 60.0, 85.0] {
         let mut prev = f(-PI, deg(el));
         let mut az = -PI + step;
@@ -406,9 +341,7 @@ fn max_sweep_step<F: Fn(f32, f32) -> Vec<f32>>(f: F) -> f32 {
             az += step;
         }
     }
-    for &az in &[
-        -180.0f32, -150.0, -100.0, -60.0, -30.0, 0.0, 15.0, 45.0, 90.0, 135.0, 179.0,
-    ] {
+    for &az in &[-180.0f32, -150.0, -100.0, -60.0, -30.0, 0.0, 15.0, 45.0, 90.0, 135.0, 179.0] {
         let mut prev = f(deg(az), -PI / 2.0);
         let mut el = -PI / 2.0 + step;
         while el <= PI / 2.0 {
@@ -431,31 +364,16 @@ fn non_surrounding_3d_layouts_have_full_coverage() {
             let mut el = -PI / 2.0;
             while el <= PI / 2.0 + 1e-6 {
                 let g = gains_of(&p, az, el, n);
-                assert!(
-                    g.iter().all(|x| *x >= 0.0 && x.is_finite()),
-                    "{name}: bad gain {g:?} at az={az} el={el}"
-                );
-                assert!(
-                    (power(&g) - 1.0).abs() < 1e-4,
-                    "{name}: power {} at az={az} el={el}",
-                    power(&g)
-                );
+                assert!(g.iter().all(|x| *x >= 0.0 && x.is_finite()), "{name}: bad gain {g:?} at az={az} el={el}");
+                assert!((power(&g) - 1.0).abs() < 1e-4, "{name}: power {} at az={az} el={el}", power(&g));
                 el += deg(5.0);
             }
             az += deg(3.0);
         }
         // Directly behind and below are in the formerly uncovered region: still audible.
-        for &(a, e) in &[
-            (180.0f32, 0.0f32),
-            (180.0, 60.0),
-            (0.0, -60.0),
-            (120.0, -20.0),
-        ] {
+        for &(a, e) in &[(180.0f32, 0.0f32), (180.0, 60.0), (0.0, -60.0), (120.0, -20.0)] {
             let g = gains_of(&p, deg(a), deg(e), n);
-            assert!(
-                (power(&g) - 1.0).abs() < 1e-4,
-                "{name}: silent at az={a} el={e}"
-            );
+            assert!((power(&g) - 1.0).abs() < 1e-4, "{name}: silent at az={a} el={e}");
         }
         // Real speakers still win exactly where they sit.
         for (i, s) in pos.iter().enumerate() {
@@ -491,10 +409,7 @@ fn continuity_metric_detects_an_artificial_discontinuity() {
         g
     });
     assert!(good < 0.05, "real panner step {good}");
-    assert!(
-        bad > 0.2,
-        "metric failed to flag the discontinuity (step {bad})"
-    );
+    assert!(bad > 0.2, "metric failed to flag the discontinuity (step {bad})");
 }
 
 // ---- #126: lateral sources on gap layouts go to the nearer speaker -----------
@@ -512,10 +427,7 @@ fn stereo_lateral_sources_do_not_leak_into_the_far_speaker() {
     }
     // The rear still plays on both speakers and the far gain rises monotonically toward it.
     let rear = gains_of(&p, PI, 0.0, 2);
-    assert!(
-        rear[0] > 0.7 && rear[0] < 0.72 && (rear[0] - rear[1]).abs() < 1e-5,
-        "{rear:?}"
-    );
+    assert!(rear[0] > 0.7 && rear[0] < 0.72 && (rear[0] - rear[1]).abs() < 1e-5, "{rear:?}");
     let mut prev = 0.0f32;
     for d in (90..=180).step_by(5) {
         let g = gains_of(&p, deg(d as f32), 0.0, 2)[0];
@@ -534,10 +446,7 @@ fn stereo_gap_crossfade_is_continuous_and_constant_power_at_fine_steps() {
     while az <= PI {
         let g = gains_of(&p, az, 0.0, 2);
         assert!((power(&g) - 1.0).abs() < 1e-4);
-        assert!(
-            (g[0] - prev[0]).abs() < 0.05 && (g[1] - prev[1]).abs() < 0.05,
-            "step at {az}"
-        );
+        assert!((g[0] - prev[0]).abs() < 0.05 && (g[1] - prev[1]).abs() < 0.05, "step at {az}");
         prev = g;
         az += step;
     }
@@ -546,16 +455,10 @@ fn stereo_gap_crossfade_is_continuous_and_constant_power_at_fine_steps() {
 #[test]
 fn front_only_planar_layouts_with_wide_gaps_stay_well_behaved() {
     // Front-only planar layouts: a >= 180 degree rear gap between the outermost speakers.
-    let layouts: [&[f32]; 3] = [
-        &[-30.0, 0.0, 30.0],
-        &[-90.0, 90.0],
-        &[-60.0, -20.0, 20.0, 60.0],
-    ];
+    let layouts: [&[f32]; 3] = [&[-30.0, 0.0, 30.0], &[-90.0, 90.0], &[-60.0, -20.0, 20.0, 60.0]];
     for az_list in layouts {
-        let pos: Vec<[f32; 3]> = az_list
-            .iter()
-            .map(|&a| [deg(a).sin(), 0.0, -deg(a).cos()])
-            .collect();
+        let pos: Vec<[f32; 3]> =
+            az_list.iter().map(|&a| [deg(a).sin(), 0.0, -deg(a).cos()]).collect();
         let p = VbapPanner::new(&pos, &[]);
         let n = pos.len();
         let mut prev = gains_of(&p, -PI, 0.0, n);
@@ -575,10 +478,7 @@ fn front_only_planar_layouts_with_wide_gaps_stay_well_behaved() {
             assert!((g[i] - 1.0).abs() < 1e-4, "{az_list:?} speaker {i}: {g:?}");
         }
         // Rear is audible and mirror symmetric for symmetric layouts.
-        let (r, l) = (
-            gains_of(&p, deg(170.0), 0.0, n),
-            gains_of(&p, deg(-170.0), 0.0, n),
-        );
+        let (r, l) = (gains_of(&p, deg(170.0), 0.0, n), gains_of(&p, deg(-170.0), 0.0, n));
         assert!(power(&r) > 0.99 && power(&l) > 0.99);
         for k in 0..n {
             assert!((r[k] - l[n - 1 - k]).abs() < 1e-4);

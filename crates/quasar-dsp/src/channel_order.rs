@@ -87,20 +87,14 @@ impl DeviceChannelOrder {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChannelOrderError {
     /// No table exists for this order / channel count (e.g. a custom speaker array).
-    UnsupportedChannelCount {
-        order: DeviceChannelOrder,
-        channels: usize,
-    },
+    UnsupportedChannelCount { order: DeviceChannelOrder, channels: usize },
 }
 
 impl std::fmt::Display for ChannelOrderError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             ChannelOrderError::UnsupportedChannelCount { order, channels } => {
-                write!(
-                    f,
-                    "no {order:?} channel-order table for {channels} channels"
-                )
+                write!(f, "no {order:?} channel-order table for {channels} channels")
             }
         }
     }
@@ -119,9 +113,7 @@ pub struct ChannelRemap {
 impl ChannelRemap {
     /// Remap for `channels` channels into the `order` of the device.
     pub fn new(order: DeviceChannelOrder, channels: usize) -> Result<Self, ChannelOrderError> {
-        let table = order
-            .table(channels)
-            .ok_or(ChannelOrderError::UnsupportedChannelCount { order, channels })?;
+        let table = order.table(channels).ok_or(ChannelOrderError::UnsupportedChannelCount { order, channels })?;
         let mut map = [0u8; MAX_AUDIO_CHANNELS];
         for (m, &e) in map.iter_mut().zip(table) {
             *m = e as u8;
@@ -150,9 +142,7 @@ impl ChannelRemap {
 
     /// Device slot that carries engine channel `engine_channel`.
     pub fn device_slot(&self, engine_channel: usize) -> usize {
-        (0..self.n)
-            .find(|&d| self.map[d] as usize == engine_channel)
-            .unwrap_or(engine_channel)
+        (0..self.n).find(|&d| self.map[d] as usize == engine_channel).unwrap_or(engine_channel)
     }
 
     /// Write the device-order frame `dst` from the engine-order frame `src` (`n` samples each).
@@ -171,12 +161,7 @@ mod tests {
 
     #[test]
     fn every_table_is_a_permutation() {
-        for order in [
-            DeviceChannelOrder::Engine,
-            DeviceChannelOrder::Wasapi,
-            DeviceChannelOrder::Alsa,
-            DeviceChannelOrder::CoreAudio,
-        ] {
+        for order in [DeviceChannelOrder::Engine, DeviceChannelOrder::Wasapi, DeviceChannelOrder::Alsa, DeviceChannelOrder::CoreAudio] {
             for n in [2usize, 4, 6, 8] {
                 let t = order.table(n).unwrap();
                 let mut s = t.to_vec();
@@ -202,9 +187,7 @@ mod tests {
     #[test]
     fn wasapi_is_identity_and_unsupported_counts_error() {
         for n in [2usize, 4, 6, 8] {
-            assert!(ChannelRemap::new(DeviceChannelOrder::Wasapi, n)
-                .unwrap()
-                .is_identity());
+            assert!(ChannelRemap::new(DeviceChannelOrder::Wasapi, n).unwrap().is_identity());
         }
         assert!(ChannelRemap::new(DeviceChannelOrder::Alsa, 5).is_err());
         assert!(ChannelRemap::new(DeviceChannelOrder::CoreAudio, 12).is_err());

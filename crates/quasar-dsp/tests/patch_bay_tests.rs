@@ -75,10 +75,7 @@ fn mixes_pulls_into_mono_outputs() {
     );
 
     let sources: [&AudioBuffer; 2] = [&src_a, &src_b];
-    let mut outputs = [
-        AudioBuffer::new(1, SAMPLES as u16),
-        AudioBuffer::new(1, SAMPLES as u16),
-    ];
+    let mut outputs = [AudioBuffer::new(1, SAMPLES as u16), AudioBuffer::new(1, SAMPLES as u16)];
     bay.process(&sources, &mut outputs);
 
     let expected0 = 1.0 * db_to_linear(0.0) + 0.5 * db_to_linear(-6.0) + 2.0 * db_to_linear(6.0);
@@ -105,23 +102,9 @@ fn skips_out_of_range_pulls_silently() {
     let src = dc(1.0, 1);
     let mut bay = PatchBayNode::new(1);
     // Channel 99 does not exist on a 1-channel source.
-    bay.set_pull(
-        0,
-        PatchEntry {
-            source_idx: 0,
-            channel: 99,
-            gain_linear: 1.0,
-        },
-    );
+    bay.set_pull(0, PatchEntry { source_idx: 0, channel: 99, gain_linear: 1.0 });
     // Source index 99 does not exist at all.
-    bay.set_pull(
-        0,
-        PatchEntry {
-            source_idx: 99,
-            channel: 0,
-            gain_linear: 1.0,
-        },
-    );
+    bay.set_pull(0, PatchEntry { source_idx: 99, channel: 0, gain_linear: 1.0 });
 
     let sources: [&AudioBuffer; 1] = [&src];
     let mut outputs = [AudioBuffer::new(1, SAMPLES as u16)];
@@ -138,28 +121,10 @@ fn skips_out_of_range_pulls_silently() {
 fn set_pull_replaces_identical_tap() {
     let src = dc(1.0, 1);
     let mut bay = PatchBayNode::new(1);
-    bay.set_pull(
-        0,
-        PatchEntry {
-            source_idx: 0,
-            channel: 0,
-            gain_linear: 1.0,
-        },
-    );
+    bay.set_pull(0, PatchEntry { source_idx: 0, channel: 0, gain_linear: 1.0 });
     // Same (source, channel) replaces the gain rather than stacking a 2nd tap.
-    bay.set_pull(
-        0,
-        PatchEntry {
-            source_idx: 0,
-            channel: 0,
-            gain_linear: 0.5,
-        },
-    );
-    assert_eq!(
-        bay.pulls(0).len(),
-        1,
-        "identical tap must be replaced, not appended"
-    );
+    bay.set_pull(0, PatchEntry { source_idx: 0, channel: 0, gain_linear: 0.5 });
+    assert_eq!(bay.pulls(0).len(), 1, "identical tap must be replaced, not appended");
 
     let sources: [&AudioBuffer; 1] = [&src];
     let mut outputs = [AudioBuffer::new(1, SAMPLES as u16)];
@@ -175,14 +140,7 @@ fn set_pull_replaces_identical_tap() {
 fn set_pull_gain_updates_existing_tap() {
     let src = dc(1.0, 1);
     let mut bay = PatchBayNode::new(1);
-    bay.set_pull(
-        0,
-        PatchEntry {
-            source_idx: 0,
-            channel: 0,
-            gain_linear: 1.0,
-        },
-    );
+    bay.set_pull(0, PatchEntry { source_idx: 0, channel: 0, gain_linear: 1.0 });
     bay.set_pull_gain(0, 0, 0, 0.25);
 
     let sources: [&AudioBuffer; 1] = [&src];

@@ -49,10 +49,7 @@ fn layout_5_1() -> VbapPanner {
         let a = az_deg.to_radians();
         [a.sin(), 0.0, -a.cos()]
     };
-    VbapPanner::new(
-        &[d(-30.0), d(30.0), d(0.0), d(0.0), d(-110.0), d(110.0)],
-        &[3],
-    )
+    VbapPanner::new(&[d(-30.0), d(30.0), d(0.0), d(0.0), d(-110.0), d(110.0)], &[3])
 }
 
 fn layout_7_1_4() -> VbapPanner {
@@ -104,12 +101,7 @@ impl FdnSc {
         node.set_t60(&Band8::new([2.4, 2.2, 2.0, 1.8, 1.5, 1.2, 0.9, 0.6]));
         node.set_wet(0.7);
         node.set_pre_delay(0.004);
-        Self {
-            node,
-            noise: Noise(0x1234_5678),
-            input: vec![0.0; BLOCK],
-            out: AudioBuffer::new(6, BLOCK as u16),
-        }
+        Self { node, noise: Noise(0x1234_5678), input: vec![0.0; BLOCK], out: AudioBuffer::new(6, BLOCK as u16) }
     }
 }
 impl Scenario for FdnSc {
@@ -117,16 +109,7 @@ impl Scenario for FdnSc {
         self.noise.fill(&mut self.input);
         if b % 3 == 0 {
             let k = 1.0 + 0.1 * ((b / 3) % 4) as f32;
-            self.node.set_t60(&Band8::new([
-                2.4 * k,
-                2.2 * k,
-                2.0 * k,
-                1.8,
-                1.5,
-                1.2,
-                0.9 / k,
-                0.6 / k,
-            ]));
+            self.node.set_t60(&Band8::new([2.4 * k, 2.2 * k, 2.0 * k, 1.8, 1.5, 1.2, 0.9 / k, 0.6 / k]));
         }
         self.node.process_bus(&self.input, &mut self.out, 6);
     }
@@ -187,10 +170,7 @@ impl Scenario for VbapSc {
 // ── golden files ─────────────────────────────────────────────────────────
 
 fn golden_path(name: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests")
-        .join("golden")
-        .join(format!("{name}.f32"))
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests").join("golden").join(format!("{name}.f32"))
 }
 
 fn run_capture(sc: &mut dyn Scenario, blocks: usize) -> Vec<f32> {
@@ -212,10 +192,7 @@ fn check_golden(name: &str, sc: &mut dyn Scenario, blocks: usize) {
         return;
     }
     let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("missing golden {path:?}: {e}"));
-    let want: Vec<f32> = bytes
-        .chunks_exact(4)
-        .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
-        .collect();
+    let want: Vec<f32> = bytes.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
     assert_eq!(got.len(), want.len(), "{name}: length");
     let peak = want.iter().fold(0.0f32, |m, v| m.max(v.abs()));
     assert!(peak > 1e-4, "{name}: golden signal is silent");
@@ -224,16 +201,9 @@ fn check_golden(name: &str, sc: &mut dyn Scenario, blocks: usize) {
         let tol = 1e-5 * w.abs() + 1e-5 * peak;
         let err = (g - w).abs();
         worst = worst.max(err / peak);
-        assert!(
-            err <= tol,
-            "{name}[{i}]: got {g}, golden {w}, |err| {err} > {tol}"
-        );
+        assert!(err <= tol, "{name}[{i}]: got {g}, golden {w}, |err| {err} > {tol}");
     }
-    eprintln!(
-        "{name}: {} samples, worst error {:.2e} of peak",
-        got.len(),
-        worst
-    );
+    eprintln!("{name}: {} samples, worst error {:.2e} of peak", got.len(), worst);
 }
 
 #[test]
@@ -286,26 +256,11 @@ fn report(name: &str, sc: &mut dyn Scenario, iters: usize, unit_div: usize, unit
 fn bench_all() {
     println!("--- #91 DSP bench (block = {BLOCK} samples @ {SR} Hz) ---");
     report("fdn_bus_6out", &mut FdnSc::new(), 4000, 1, "block");
-    report(
-        "vbap_planar_5.1_gains+decode",
-        &mut VbapSc::new(false),
-        20000,
-        1,
-        "block",
-    );
-    report(
-        "vbap_hull_7.1.4_gains+decode",
-        &mut VbapSc::new(true),
-        20000,
-        1,
-        "block",
-    );
+    report("vbap_planar_5.1_gains+decode", &mut VbapSc::new(false), 20000, 1, "block");
+    report("vbap_hull_7.1.4_gains+decode", &mut VbapSc::new(true), 20000, 1, "block");
 
     // gains() alone.
-    for (name, p) in [
-        ("vbap_gains_only_5.1", layout_5_1()),
-        ("vbap_gains_only_7.1.4", layout_7_1_4()),
-    ] {
+    for (name, p) in [("vbap_gains_only_5.1", layout_5_1()), ("vbap_gains_only_7.1.4", layout_7_1_4())] {
         let mut out = [0.0f32; 16];
         for i in 0..2000 {
             p.gains(black_box(i as f32 * 0.01), 0.2, &mut out);
@@ -315,11 +270,7 @@ fn bench_all() {
         for _ in 0..7 {
             let t = Instant::now();
             for i in 0..iters {
-                p.gains(
-                    black_box((i % 628) as f32 * 0.01 - std::f32::consts::PI),
-                    black_box(0.2),
-                    &mut out,
-                );
+                p.gains(black_box((i % 628) as f32 * 0.01 - std::f32::consts::PI), black_box(0.2), &mut out);
             }
             best = best.min(t.elapsed().as_nanos() as f64 / iters as f64);
         }
@@ -368,10 +319,7 @@ fn decay_has_no_denormal_spike() {
         }
     }
     println!("BENCH decay: steady {steady:.0} ns/block, worst 10-block decay window {worst:.0} ns/block ({:.2}x)", worst / steady);
-    assert!(
-        worst <= 1.5 * steady,
-        "decaying tail slowed down: {worst} vs steady {steady}"
-    );
+    assert!(worst <= 1.5 * steady, "decaying tail slowed down: {worst} vs steady {steady}");
 }
 
 // ── delay line: block reads equal the per-sample reference (bit for bit) ──

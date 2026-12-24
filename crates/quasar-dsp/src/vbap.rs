@@ -71,14 +71,8 @@ fn imaginary_candidates() -> impl Iterator<Item = [f64; 3]> {
         [-1.0, 0.0, 0.0],
     ];
     let diag = [
-        [h, h, h],
-        [-h, h, h],
-        [h, h, -h],
-        [-h, h, -h],
-        [h, -h, h],
-        [-h, -h, h],
-        [h, -h, -h],
-        [-h, -h, -h],
+        [h, h, h], [-h, h, h], [h, h, -h], [-h, h, -h],
+        [h, -h, h], [-h, -h, h], [h, -h, -h], [-h, -h, -h],
     ];
     axes.into_iter().chain(diag)
 }
@@ -227,10 +221,7 @@ impl VbapPanner {
             Kind::Silent
         } else if act.len() == 1 {
             Kind::Mono(act[0].0)
-        } else if act
-            .iter()
-            .all(|(_, u)| u[1].abs() <= (PLANAR_MAX_ELEVATION as f64).sin())
-        {
+        } else if act.iter().all(|(_, u)| u[1].abs() <= (PLANAR_MAX_ELEVATION as f64).sin()) {
             Self::build_planar(&act)
         } else {
             Self::build_hull(&act)
@@ -245,7 +236,10 @@ impl VbapPanner {
 
     fn build_planar(act: &[(usize, [f64; 3])]) -> Kind {
         // (azimuth, slot) sorted ascending.
-        let mut sp: Vec<(f64, usize)> = act.iter().map(|(i, u)| (u[0].atan2(-u[2]), *i)).collect();
+        let mut sp: Vec<(f64, usize)> = act
+            .iter()
+            .map(|(i, u)| (u[0].atan2(-u[2]), *i))
+            .collect();
         sp.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
         let m = sp.len();
         let mut pairs = Vec::with_capacity(m);
@@ -253,11 +247,7 @@ impl VbapPanner {
             let (az_a, a) = sp[i];
             let (az_b, b) = sp[(i + 1) % m];
             let gap = (az_b - az_a).rem_euclid(2.0 * PI64);
-            let gap = if m == 2 && i == 1 && gap < 1e-9 {
-                2.0 * PI64
-            } else {
-                gap
-            };
+            let gap = if m == 2 && i == 1 && gap < 1e-9 { 2.0 * PI64 } else { gap };
             if gap < 1e-6 {
                 continue; // coincident speakers: skip
             }
@@ -278,18 +268,9 @@ impl VbapPanner {
             } else {
                 None
             };
-            pairs.push(PlanarPair {
-                a,
-                b,
-                start: az_a as f32,
-                gap: gap as f32,
-                inv,
-            });
+            pairs.push(PlanarPair { a, b, start: az_a as f32, gap: gap as f32, inv });
         }
-        Kind::Planar {
-            pairs,
-            slots: act.iter().map(|(i, _)| *i).collect(),
-        }
+        Kind::Planar { pairs, slots: act.iter().map(|(i, _)| *i).collect() }
     }
 
     /// Hull triplets of `pts` that can span a source cone (origin on the inner
@@ -359,11 +340,7 @@ impl VbapPanner {
                             continue; // i is the smallest of the triple; m must be in the triple
                         }
                         // Basis in the plane.
-                        let helper = if nrm[0].abs() < 0.9 {
-                            [1.0, 0.0, 0.0]
-                        } else {
-                            [0.0, 1.0, 0.0]
-                        };
+                        let helper = if nrm[0].abs() < 0.9 { [1.0, 0.0, 0.0] } else { [0.0, 1.0, 0.0] };
                         let u = cross(nrm, helper);
                         let ul = dot(u, u).sqrt();
                         let u = [u[0] / ul, u[1] / ul, u[2] / ul];
@@ -375,9 +352,7 @@ impl VbapPanner {
                             .filter(|&&p| p != m)
                             .map(|&p| ((ang(p) - am).rem_euclid(2.0 * PI64), p))
                             .collect();
-                        others.sort_by(|x, y| {
-                            x.0.partial_cmp(&y.0).unwrap_or(std::cmp::Ordering::Equal)
-                        });
+                        others.sort_by(|x, y| x.0.partial_cmp(&y.0).unwrap_or(std::cmp::Ordering::Equal));
                         let pos_of = |p: usize| others.iter().position(|o| o.1 == p);
                         match (pos_of(j), pos_of(k)) {
                             (Some(pj), Some(pk)) if pk == pj + 1 || pj == pk + 1 => {}
@@ -392,20 +367,11 @@ impl VbapPanner {
                     let r1 = cross(c, a);
                     let r2 = cross(a, b);
                     let inv = [
-                        (r0[0] / det) as f32,
-                        (r0[1] / det) as f32,
-                        (r0[2] / det) as f32,
-                        (r1[0] / det) as f32,
-                        (r1[1] / det) as f32,
-                        (r1[2] / det) as f32,
-                        (r2[0] / det) as f32,
-                        (r2[1] / det) as f32,
-                        (r2[2] / det) as f32,
+                        (r0[0] / det) as f32, (r0[1] / det) as f32, (r0[2] / det) as f32,
+                        (r1[0] / det) as f32, (r1[1] / det) as f32, (r1[2] / det) as f32,
+                        (r2[0] / det) as f32, (r2[1] / det) as f32, (r2[2] / det) as f32,
                     ];
-                    tris.push(Triplet {
-                        idx: [i, j, k],
-                        inv,
-                    });
+                    tris.push(Triplet { idx: [i, j, k], inv });
                 }
             }
         }
@@ -433,10 +399,7 @@ impl VbapPanner {
         while !enclosed && pts.len() - nreal < MAX_IMAGINARY {
             let mut best: Option<([f64; 3], f64)> = None;
             for c in imaginary_candidates() {
-                let nearest = pts
-                    .iter()
-                    .map(|p| dot(*p, c))
-                    .fold(f64::NEG_INFINITY, f64::max);
+                let nearest = pts.iter().map(|p| dot(*p, c)).fold(f64::NEG_INFINITY, f64::max);
                 if nearest >= 1.0 - 1e-6 {
                     continue; // already a point there
                 }
@@ -490,12 +453,7 @@ impl VbapPanner {
             .iter()
             .map(|(_, u)| [u[0] as f32, u[1] as f32, u[2] as f32])
             .collect();
-        Kind::Hull {
-            pt_out,
-            pt_dir,
-            tris,
-            imag_nbrs,
-        }
+        Kind::Hull { pt_out, pt_dir, tris, imag_nbrs }
     }
 
     /// Fill `out` with per-speaker gains for a source at (`az`, `el`) radians.
@@ -570,12 +528,7 @@ impl VbapPanner {
                     }
                 }
             }
-            Kind::Hull {
-                pt_out,
-                pt_dir,
-                tris,
-                imag_nbrs,
-            } => {
+            Kind::Hull { pt_out, pt_dir, tris, imag_nbrs } => {
                 let s = dir_vec(az, el);
                 let nreal = pt_out.len();
                 // Pick the triplet with the largest minimum gain (inside => >= 0).

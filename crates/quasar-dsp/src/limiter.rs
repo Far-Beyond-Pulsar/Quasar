@@ -136,8 +136,7 @@ impl OutputSafetyConfig {
         if !self.enabled || !self.lookahead_ms.is_finite() || !sample_rate.is_finite() {
             return 0;
         }
-        let n = ((self.lookahead_ms.max(0.0) * 0.001 * sample_rate).round() as usize)
-            .min(MAX_LOOKAHEAD_SAMPLES);
+        let n = ((self.lookahead_ms.max(0.0) * 0.001 * sample_rate).round() as usize).min(MAX_LOOKAHEAD_SAMPLES);
         if self.true_peak {
             n.max(TP_MIN_LOOKAHEAD)
         } else {
@@ -278,11 +277,7 @@ const DQ_CAP: usize = MAX_LOOKAHEAD_SAMPLES + 2;
 impl OutputSafety {
     /// Create the stage (allocates all state).
     pub fn new(sample_rate: f32, cfg: OutputSafetyConfig) -> Self {
-        let sr = if sample_rate.is_finite() && sample_rate > 0.0 {
-            sample_rate
-        } else {
-            48_000.0
-        };
+        let sr = if sample_rate.is_finite() && sample_rate > 0.0 { sample_rate } else { 48_000.0 };
         let mut s = Self {
             cfg,
             sample_rate: sr,
@@ -353,11 +348,7 @@ impl OutputSafety {
         self.n = n;
         self.tp_on = tp_on;
         self.tp_delay = tp_delay;
-        self.dither_lsb = if cfg.dither_bits >= 8 && cfg.dither_bits <= 32 {
-            2.0_f32.powi(1 - cfg.dither_bits as i32)
-        } else {
-            0.0
-        };
+        self.dither_lsb = if cfg.dither_bits >= 8 && cfg.dither_bits <= 32 { 2.0_f32.powi(1 - cfg.dither_bits as i32) } else { 0.0 };
         if self.dither_lsb > 0.0 && self.dither_seed_cur != Some(cfg.dither_seed) {
             self.dither_seed_cur = Some(cfg.dither_seed);
             for (c, st) in self.dither_state.iter_mut().enumerate() {
@@ -415,11 +406,7 @@ impl OutputSafety {
                 }
                 buf.channel_mut(c as u16)[i] = x;
                 if self.tp_on {
-                    peak = peak.max(true_peak_step(
-                        &self.tp_coef,
-                        &mut self.tp_hist[c * TP_STATE_LEN..(c + 1) * TP_STATE_LEN],
-                        x,
-                    ));
+                    peak = peak.max(true_peak_step(&self.tp_coef, &mut self.tp_hist[c * TP_STATE_LEN..(c + 1) * TP_STATE_LEN], x));
                 } else {
                     peak = peak.max(x.abs());
                 }
@@ -427,8 +414,7 @@ impl OutputSafety {
             if !enabled {
                 if self.dither_lsb > 0.0 {
                     for c in 0..channels {
-                        let v = buf.channel(c as u16)[i]
-                            + tpdf(&mut self.dither_state[c], self.dither_lsb);
+                        let v = buf.channel(c as u16)[i] + tpdf(&mut self.dither_state[c], self.dither_lsb);
                         buf.channel_mut(c as u16)[i] = v;
                         peak = peak.max(v.abs());
                     }
@@ -438,16 +424,8 @@ impl OutputSafety {
             }
 
             // 2. Required gain -> sliding min over n+1 -> moving average (attack) -> release.
-            let det_ceiling = if self.tp_on {
-                ceiling * TP_MARGIN
-            } else {
-                ceiling
-            };
-            let g_req = if peak > det_ceiling {
-                det_ceiling / peak
-            } else {
-                1.0
-            };
+            let det_ceiling = if self.tp_on { ceiling * TP_MARGIN } else { ceiling };
+            let g_req = if peak > det_ceiling { det_ceiling / peak } else { 1.0 };
             let a = if n == 0 {
                 g_req
             } else {
@@ -501,11 +479,7 @@ impl OutputSafety {
                 out_peak = out_peak.max(o.abs());
             }
             if dl > 0 {
-                self.delay_pos = if self.delay_pos + 1 == dl {
-                    0
-                } else {
-                    self.delay_pos + 1
-                };
+                self.delay_pos = if self.delay_pos + 1 == dl { 0 } else { self.delay_pos + 1 };
             }
             block_peak = block_peak.max(out_peak);
         }
@@ -513,11 +487,9 @@ impl OutputSafety {
         // Meters.
         let m = &*self.meter;
         if block_peak > 0.0 {
-            m.peak_bits
-                .fetch_max(block_peak.to_bits(), Ordering::Relaxed);
+            m.peak_bits.fetch_max(block_peak.to_bits(), Ordering::Relaxed);
         }
-        m.gain_bits
-            .store((1.0 - self.gap).to_bits(), Ordering::Relaxed);
+        m.gain_bits.store((1.0 - self.gap).to_bits(), Ordering::Relaxed);
         if limited > 0 {
             m.limited.fetch_add(limited, Ordering::Relaxed);
         }
@@ -644,10 +616,7 @@ pub fn true_peak(signal: &[f32]) -> f32 {
     let coef = true_peak_kernel();
     let mut hist = [0.0_f32; TP_STATE_LEN];
     let mut peak = 0.0_f32;
-    for &x in signal
-        .iter()
-        .chain(std::iter::repeat(&0.0_f32).take(TP_TAPS_PER_PHASE + 2))
-    {
+    for &x in signal.iter().chain(std::iter::repeat(&0.0_f32).take(TP_TAPS_PER_PHASE + 2)) {
         peak = peak.max(true_peak_step(&coef, &mut hist, x));
     }
     peak
@@ -709,9 +678,7 @@ pub fn flush_to_zero_enabled() -> Option<bool> {
     {
         let mut csr: u32 = 0;
         // SAFETY: read-only access to this thread's MXCSR.
-        unsafe {
-            core::arch::asm!("stmxcsr [{}]", in(reg) &mut csr, options(nostack, preserves_flags))
-        };
+        unsafe { core::arch::asm!("stmxcsr [{}]", in(reg) &mut csr, options(nostack, preserves_flags)) };
         return Some(csr & 0x8040 == 0x8040);
     }
     #[cfg(target_arch = "aarch64")]

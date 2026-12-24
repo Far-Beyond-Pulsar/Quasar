@@ -62,17 +62,9 @@ pub enum BassError {
 impl std::fmt::Display for BassError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            BassError::NoLfeChannel => write!(
-                f,
-                "the layout has no LFE channel to receive the redirected bass"
-            ),
-            BassError::BadSpeakerFlags { given, expected } => write!(
-                f,
-                "{given} speaker flags given, layout has {expected} channels"
-            ),
-            BassError::BadCrossover(hz) => {
-                write!(f, "crossover {hz} Hz outside {:?}", CROSSOVER_RANGE_HZ)
-            }
+            BassError::NoLfeChannel => write!(f, "the layout has no LFE channel to receive the redirected bass"),
+            BassError::BadSpeakerFlags { given, expected } => write!(f, "{given} speaker flags given, layout has {expected} channels"),
+            BassError::BadCrossover(hz) => write!(f, "crossover {hz} Hz outside {:?}", CROSSOVER_RANGE_HZ),
             BassError::BadParameter => write!(f, "invalid bass-management parameter"),
             BassError::BadChannelCount(n) => write!(f, "invalid channel count {n}"),
         }
@@ -117,10 +109,7 @@ struct Lr4 {
 
 impl Lr4 {
     fn new(fc: f32, sr: f32) -> Self {
-        let mut s = Self {
-            lp: [BiquadFilter::new(), BiquadFilter::new()],
-            hp: [BiquadFilter::new(), BiquadFilter::new()],
-        };
+        let mut s = Self { lp: [BiquadFilter::new(), BiquadFilter::new()], hp: [BiquadFilter::new(), BiquadFilter::new()] };
         s.set_crossover(fc, sr);
         s
     }
@@ -172,40 +161,21 @@ impl BassManager {
     /// Build the stage for a layout of `channels` channels with the given LFE slots, starting
     /// DISABLED (`amount = 0`); call [`set_enabled`](Self::set_enabled) to ramp it in. Validates the
     /// configuration. API thread (allocates).
-    pub fn new(
-        sample_rate: f32,
-        channels: usize,
-        lfe_slots: &[usize],
-        cfg: &BassManagementConfig,
-    ) -> Result<Self, BassError> {
+    pub fn new(sample_rate: f32, channels: usize, lfe_slots: &[usize], cfg: &BassManagementConfig) -> Result<Self, BassError> {
         if channels == 0 || channels > MAX_AUDIO_CHANNELS {
             return Err(BassError::BadChannelCount(channels));
         }
-        let lfe_slots: Vec<usize> = lfe_slots
-            .iter()
-            .copied()
-            .filter(|&s| s < channels)
-            .collect();
+        let lfe_slots: Vec<usize> = lfe_slots.iter().copied().filter(|&s| s < channels).collect();
         if lfe_slots.is_empty() {
             return Err(BassError::NoLfeChannel);
         }
         if cfg.small.len() != channels {
-            return Err(BassError::BadSpeakerFlags {
-                given: cfg.small.len(),
-                expected: channels,
-            });
+            return Err(BassError::BadSpeakerFlags { given: cfg.small.len(), expected: channels });
         }
-        if !cfg.crossover_hz.is_finite()
-            || cfg.crossover_hz < CROSSOVER_RANGE_HZ.0
-            || cfg.crossover_hz > CROSSOVER_RANGE_HZ.1
-        {
+        if !cfg.crossover_hz.is_finite() || cfg.crossover_hz < CROSSOVER_RANGE_HZ.0 || cfg.crossover_hz > CROSSOVER_RANGE_HZ.1 {
             return Err(BassError::BadCrossover(cfg.crossover_hz));
         }
-        if !cfg.sub_gain_db.is_finite()
-            || cfg.sub_gain_db < -24.0
-            || cfg.sub_gain_db > 12.0
-            || !cfg.ramp_ms.is_finite()
-        {
+        if !cfg.sub_gain_db.is_finite() || cfg.sub_gain_db < -24.0 || cfg.sub_gain_db > 12.0 || !cfg.ramp_ms.is_finite() {
             return Err(BassError::BadParameter);
         }
         if let Some(hz) = cfg.lfe_lowpass_hz {
@@ -232,9 +202,7 @@ impl BassManager {
             small,
             lfe,
             n_lfe: lfe_slots.len(),
-            filters: (0..channels)
-                .map(|_| Lr4::new(cfg.crossover_hz, sample_rate))
-                .collect(),
+            filters: (0..channels).map(|_| Lr4::new(cfg.crossover_hz, sample_rate)).collect(),
             lfe_lp: [a, b],
             lfe_lp_on,
             sub_gain: 10.0_f32.powf(cfg.sub_gain_db / 20.0) / lfe_slots.len() as f32,
@@ -307,13 +275,7 @@ impl BassManager {
         let target = self.target;
         let amount_at = |i: usize| -> f32 {
             let a = a0 + step * (i + 1) as f32;
-            if step > 0.0 {
-                a.min(target)
-            } else if step < 0.0 {
-                a.max(target)
-            } else {
-                a0
-            }
+            if step > 0.0 { a.min(target) } else if step < 0.0 { a.max(target) } else { a0 }
         };
         let sub = &mut self.sub[..n];
         sub.fill(0.0);
@@ -397,9 +359,7 @@ mod tests {
     #[test]
     fn coherent_sum_is_flat_through_the_crossover() {
         let mut worst = 0.0f32;
-        for &hz in &[
-            20.0, 40.0, 60.0, 70.0, 80.0, 90.0, 100.0, 120.0, 160.0, 250.0, 1000.0, 5000.0, 15000.0,
-        ] {
+        for &hz in &[20.0, 40.0, 60.0, 70.0, 80.0, 90.0, 100.0, 120.0, 160.0, 250.0, 1000.0, 5000.0, 15000.0] {
             let mut m = mgr(6, &[3], 80.0);
             let (_, _, sum) = sine_rms(&mut m, hz);
             let db = 20.0 * sum.log10();
@@ -414,10 +374,7 @@ mod tests {
         let mut m = mgr(6, &[3], 80.0);
         let (hi, lo, _) = sine_rms(&mut m, 80.0);
         let (hi_db, lo_db) = (20.0 * hi.log10(), 20.0 * lo.log10());
-        eprintln!(
-            "at fc: speaker {hi_db:.3} dB, sub {lo_db:.3} dB, power sum {:.3} dB",
-            10.0 * (hi * hi + lo * lo).log10()
-        );
+        eprintln!("at fc: speaker {hi_db:.3} dB, sub {lo_db:.3} dB, power sum {:.3} dB", 10.0 * (hi * hi + lo * lo).log10());
         assert!((hi_db + 6.02).abs() < 0.1 && (lo_db + 6.02).abs() < 0.1);
     }
 
@@ -425,24 +382,12 @@ mod tests {
     fn lfe_gets_only_the_low_band_and_the_speaker_loses_it() {
         let mut m = mgr(6, &[3], 80.0);
         let (spk, lfe, _) = sine_rms(&mut m, 1000.0);
-        assert!(
-            20.0 * lfe.log10() < -60.0,
-            "1 kHz leaks into the LFE at {} dB",
-            20.0 * lfe.log10()
-        );
+        assert!(20.0 * lfe.log10() < -60.0, "1 kHz leaks into the LFE at {} dB", 20.0 * lfe.log10());
         assert!((20.0 * spk.log10()).abs() < 0.05);
         let mut m = mgr(6, &[3], 80.0);
         let (spk, lfe, _) = sine_rms(&mut m, 20.0);
-        assert!(
-            20.0 * spk.log10() < -30.0,
-            "20 Hz stays in the small speaker at {} dB",
-            20.0 * spk.log10()
-        );
-        assert!(
-            (20.0 * lfe.log10()).abs() < 0.3,
-            "20 Hz in the LFE: {} dB",
-            20.0 * lfe.log10()
-        );
+        assert!(20.0 * spk.log10() < -30.0, "20 Hz stays in the small speaker at {} dB", 20.0 * spk.log10());
+        assert!((20.0 * lfe.log10()).abs() < 0.3, "20 Hz in the LFE: {} dB", 20.0 * lfe.log10());
     }
 
     #[test]
@@ -470,48 +415,24 @@ mod tests {
         for _ in 0..8 {
             let (mut a, r) = (mk(), mk());
             m.process(&mut a);
-            assert_eq!(
-                a.channel(1),
-                r.channel(1),
-                "large speaker must be untouched"
-            );
-            assert_eq!(
-                a.channel(2)
-                    .iter()
-                    .zip(r.channel(2))
-                    .filter(|(x, y)| x != y)
-                    .count()
-                    > 0,
-                true
-            );
+            assert_eq!(a.channel(1), r.channel(1), "large speaker must be untouched");
+            assert_eq!(a.channel(2).iter().zip(r.channel(2)).filter(|(x, y)| x != y).count() > 0, true);
         }
     }
 
     #[test]
     fn bad_configurations_are_errors() {
         let ok = BassManagementConfig::all_small(6, &[3]);
-        assert_eq!(
-            BassManager::new(SR, 2, &[], &BassManagementConfig::all_small(2, &[])).err(),
-            Some(BassError::NoLfeChannel)
-        );
+        assert_eq!(BassManager::new(SR, 2, &[], &BassManagementConfig::all_small(2, &[])).err(), Some(BassError::NoLfeChannel));
         let mut c = ok.clone();
         c.small.pop();
-        assert!(matches!(
-            BassManager::new(SR, 6, &[3], &c),
-            Err(BassError::BadSpeakerFlags { .. })
-        ));
+        assert!(matches!(BassManager::new(SR, 6, &[3], &c), Err(BassError::BadSpeakerFlags { .. })));
         let mut c = ok.clone();
         c.crossover_hz = 10.0;
-        assert!(matches!(
-            BassManager::new(SR, 6, &[3], &c),
-            Err(BassError::BadCrossover(_))
-        ));
+        assert!(matches!(BassManager::new(SR, 6, &[3], &c), Err(BassError::BadCrossover(_))));
         let mut c = ok;
         c.sub_gain_db = f32::NAN;
-        assert!(matches!(
-            BassManager::new(SR, 6, &[3], &c),
-            Err(BassError::BadParameter)
-        ));
+        assert!(matches!(BassManager::new(SR, 6, &[3], &c), Err(BassError::BadParameter)));
     }
 
     #[test]
@@ -522,11 +443,7 @@ mod tests {
         let mut m = BassManager::new(SR, 6, &[3], &cfg).unwrap();
         m.set_enabled(true);
         let (_, lfe, _) = sine_rms(&mut m, 20.0);
-        assert!(
-            (20.0 * lfe.log10() + 6.0).abs() < 0.3,
-            "{}",
-            20.0 * lfe.log10()
-        );
+        assert!((20.0 * lfe.log10() + 6.0).abs() < 0.3, "{}", 20.0 * lfe.log10());
         let mut cfg = BassManagementConfig::all_small(6, &[3]);
         cfg.crossover_hz = 250.0;
         cfg.lfe_lowpass_hz = Some(120.0);
@@ -534,11 +451,7 @@ mod tests {
         let mut m = BassManager::new(SR, 6, &[3], &cfg).unwrap();
         m.set_enabled(true);
         let (_, lfe, _) = sine_rms(&mut m, 240.0);
-        assert!(
-            20.0 * lfe.log10() < -20.0,
-            "LFE low-pass at 120 Hz: 240 Hz at {} dB",
-            20.0 * lfe.log10()
-        );
+        assert!(20.0 * lfe.log10() < -20.0, "LFE low-pass at 120 Hz: 240 Hz at {} dB", 20.0 * lfe.log10());
     }
 
     #[test]
@@ -579,10 +492,7 @@ mod tests {
             }
         }
         eprintln!("max jump {max_jump:.4} vs plain signal {max_plain:.4}");
-        assert!(
-            max_jump < 1.5 * max_plain,
-            "click: {max_jump} vs {max_plain}"
-        );
+        assert!(max_jump < 1.5 * max_plain, "click: {max_jump} vs {max_plain}");
         assert!(m.is_idle());
     }
 }

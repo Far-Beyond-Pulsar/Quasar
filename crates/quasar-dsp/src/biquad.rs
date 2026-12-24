@@ -1,30 +1,20 @@
 /// A single biquad IIR filter section (Direct Form 1).
 #[derive(Clone, Debug)]
 pub struct BiquadFilter {
-    b0: f32,
-    b1: f32,
-    b2: f32,
-    a1: f32,
-    a2: f32,
-    x1: f32,
-    x2: f32,
-    y1: f32,
-    y2: f32,
+    b0: f32, b1: f32, b2: f32,
+    a1: f32, a2: f32,
+    x1: f32, x2: f32,
+    y1: f32, y2: f32,
 }
 
 impl BiquadFilter {
     /// Create a new biquad filter with unity gain (all-pass).
     pub fn new() -> Self {
         Self {
-            b0: 1.0,
-            b1: 0.0,
-            b2: 0.0,
-            a1: 0.0,
-            a2: 0.0,
-            x1: 0.0,
-            x2: 0.0,
-            y1: 0.0,
-            y2: 0.0,
+            b0: 1.0, b1: 0.0, b2: 0.0,
+            a1: 0.0, a2: 0.0,
+            x1: 0.0, x2: 0.0,
+            y1: 0.0, y2: 0.0,
         }
     }
 
@@ -40,8 +30,7 @@ impl BiquadFilter {
     /// Process a single sample through the filter.
     pub fn process(&mut self, sample: f32) -> f32 {
         let y = self.b0 * sample + self.b1 * self.x1 + self.b2 * self.x2
-            - self.a1 * self.y1
-            - self.a2 * self.y2;
+            - self.a1 * self.y1 - self.a2 * self.y2;
         self.x2 = self.x1;
         self.x1 = sample;
         self.y2 = self.y1;
@@ -53,30 +42,9 @@ impl BiquadFilter {
     /// identical to calling [`Self::set_coefficients`] then [`Self::process`] for each sample, but
     /// with the state held in registers. Processes `min` of all the slice lengths; afterwards the
     /// filter holds the coefficients of the last processed sample.
-    pub fn process_block_varying(
-        &mut self,
-        buf: &mut [f32],
-        b0: &[f32],
-        b1: &[f32],
-        b2: &[f32],
-        a1: &[f32],
-        a2: &[f32],
-    ) {
-        let n = buf
-            .len()
-            .min(b0.len())
-            .min(b1.len())
-            .min(b2.len())
-            .min(a1.len())
-            .min(a2.len());
-        let (buf, b0, b1, b2, a1, a2) = (
-            &mut buf[..n],
-            &b0[..n],
-            &b1[..n],
-            &b2[..n],
-            &a1[..n],
-            &a2[..n],
-        );
+    pub fn process_block_varying(&mut self, buf: &mut [f32], b0: &[f32], b1: &[f32], b2: &[f32], a1: &[f32], a2: &[f32]) {
+        let n = buf.len().min(b0.len()).min(b1.len()).min(b2.len()).min(a1.len()).min(a2.len());
+        let (buf, b0, b1, b2, a1, a2) = (&mut buf[..n], &b0[..n], &b1[..n], &b2[..n], &a1[..n], &a2[..n]);
         let (mut x1, mut x2, mut y1, mut y2) = (self.x1, self.x2, self.y1, self.y2);
         for i in 0..n {
             let x = buf[i];

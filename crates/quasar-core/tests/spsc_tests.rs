@@ -54,11 +54,7 @@ fn queued_items_are_dropped_with_the_queue() {
         drop(rx.pop()); // one popped and dropped
         assert_eq!(drops.load(Ordering::SeqCst), 1);
     }
-    assert_eq!(
-        drops.load(Ordering::SeqCst),
-        5,
-        "the 4 left in the queue are dropped with it"
-    );
+    assert_eq!(drops.load(Ordering::SeqCst), 5, "the 4 left in the queue are dropped with it");
 }
 
 /// Two threads: the producer pushes a long counting sequence (spinning when full), the consumer

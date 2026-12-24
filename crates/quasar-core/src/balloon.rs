@@ -71,9 +71,7 @@ impl std::fmt::Display for BalloonError {
             BalloonError::IncompleteGrid { expected, found } => {
                 write!(f, "balloon is not a complete azimuth x elevation grid ({found} points, {expected} expected)")
             }
-            BalloonError::DuplicatePoint { azimuth, elevation } => {
-                write!(f, "balloon point ({azimuth}, {elevation}) given twice")
-            }
+            BalloonError::DuplicatePoint { azimuth, elevation } => write!(f, "balloon point ({azimuth}, {elevation}) given twice"),
             BalloonError::OutOfRange(what) => write!(f, "balloon value out of range: {what}"),
             BalloonError::BadSize => write!(f, "balloon grid has too few or too many points"),
             BalloonError::SilentOnAxis => write!(f, "balloon on-axis response is silent"),
@@ -101,20 +99,13 @@ pub struct Balloon {
 impl Balloon {
     /// Build from a grid. `gains_db[j * azimuths.len() + i]` is the per-band response at
     /// `azimuths_deg[i]`, `elevations_deg[j]` (any order; the grid is sorted internally).
-    pub fn new(
-        azimuths_deg: &[f32],
-        elevations_deg: &[f32],
-        gains_db: &[[f32; 8]],
-    ) -> Result<Self, BalloonError> {
+    pub fn new(azimuths_deg: &[f32], elevations_deg: &[f32], gains_db: &[[f32; 8]]) -> Result<Self, BalloonError> {
         let (na, ne) = (azimuths_deg.len(), elevations_deg.len());
         if na == 0 || ne == 0 || na > MAX_BALLOON_AZIMUTHS || ne > MAX_BALLOON_ELEVATIONS {
             return Err(BalloonError::BadSize);
         }
         if gains_db.len() != na * ne {
-            return Err(BalloonError::IncompleteGrid {
-                expected: na * ne,
-                found: gains_db.len(),
-            });
+            return Err(BalloonError::IncompleteGrid { expected: na * ne, found: gains_db.len() });
         }
         let mut az_idx: Vec<(f32, usize)> = Vec::with_capacity(na);
         for (i, &a) in azimuths_deg.iter().enumerate() {
@@ -134,18 +125,12 @@ impl Balloon {
         el_idx.sort_by(|a, b| a.0.total_cmp(&b.0));
         for w in az_idx.windows(2) {
             if w[0].0 == w[1].0 {
-                return Err(BalloonError::DuplicatePoint {
-                    azimuth: w[0].0,
-                    elevation: elevations_deg[0],
-                });
+                return Err(BalloonError::DuplicatePoint { azimuth: w[0].0, elevation: elevations_deg[0] });
             }
         }
         for w in el_idx.windows(2) {
             if w[0].0 == w[1].0 {
-                return Err(BalloonError::DuplicatePoint {
-                    azimuth: azimuths_deg[0],
-                    elevation: w[0].0,
-                });
+                return Err(BalloonError::DuplicatePoint { azimuth: azimuths_deg[0], elevation: w[0].0 });
             }
         }
         for g in gains_db {
@@ -207,13 +192,7 @@ impl Balloon {
             return Err(BalloonError::BadSize);
         }
         let gains: Vec<[f32; 8]> = rows.into_iter().flatten().collect();
-        let mut b = Self {
-            az,
-            el,
-            gains,
-            up: [0.0, 1.0, 0.0],
-            diffuse: [1.0; 8],
-        };
+        let mut b = Self { az, el, gains, up: [0.0, 1.0, 0.0], diffuse: [1.0; 8] };
         // Normalise to the on-axis response.
         let on = b.eval(0.0, 0.0);
         if on.iter().any(|v| !(v.is_finite() && *v > 1e-6)) {
@@ -230,20 +209,14 @@ impl Balloon {
 
     /// Sample an analytic function `f(azimuth_deg, elevation_deg) -> [dB; 8]` on a regular grid
     /// (`az_step` / `el_step` degrees; the elevation grid includes both poles).
-    pub fn from_fn(
-        az_step_deg: f32,
-        el_step_deg: f32,
-        f: impl Fn(f32, f32) -> [f32; 8],
-    ) -> Result<Self, BalloonError> {
+    pub fn from_fn(az_step_deg: f32, el_step_deg: f32, f: impl Fn(f32, f32) -> [f32; 8]) -> Result<Self, BalloonError> {
         if !(az_step_deg > 0.0 && el_step_deg > 0.0) {
             return Err(BalloonError::BadSize);
         }
         let na = (360.0 / az_step_deg).round() as usize;
         let ne = (180.0 / el_step_deg).round() as usize + 1;
         let az: Vec<f32> = (0..na).map(|i| i as f32 * az_step_deg).collect();
-        let el: Vec<f32> = (0..ne)
-            .map(|j| (-90.0 + j as f32 * el_step_deg).min(90.0))
-            .collect();
+        let el: Vec<f32> = (0..ne).map(|j| (-90.0 + j as f32 * el_step_deg).min(90.0)).collect();
         let mut g = Vec::with_capacity(na * ne);
         for &e in &el {
             for &a in &az {
@@ -263,48 +236,27 @@ impl Balloon {
             if content.is_empty() {
                 continue;
             }
-            let fields: Vec<&str> = content
-                .split(|c: char| c == ',' || c == ';' || c == '\t' || c == ' ')
-                .filter(|s| !s.is_empty())
-                .collect();
+            let fields: Vec<&str> = content.split(|c: char| c == ',' || c == ';' || c == '\t' || c == ' ').filter(|s| !s.is_empty()).collect();
             if header_allowed && fields[0].parse::<f32>().is_err() {
                 header_allowed = false;
                 continue;
             }
             header_allowed = false;
             if fields.len() != 10 {
-                return Err(BalloonError::Parse {
-                    line,
-                    reason: format!(
-                        "expected 10 numbers (azimuth, elevation, 8 band gains), found {}",
-                        fields.len()
-                    ),
-                });
+                return Err(BalloonError::Parse { line, reason: format!("expected 10 numbers (azimuth, elevation, 8 band gains), found {}", fields.len()) });
             }
             let mut v = [0.0_f32; 10];
             for (k, f) in fields.iter().enumerate() {
-                v[k] = f.parse::<f32>().map_err(|_| BalloonError::Parse {
-                    line,
-                    reason: format!("`{f}` is not a number"),
-                })?;
+                v[k] = f.parse::<f32>().map_err(|_| BalloonError::Parse { line, reason: format!("`{f}` is not a number") })?;
                 if !v[k].is_finite() {
-                    return Err(BalloonError::Parse {
-                        line,
-                        reason: "non-finite number".into(),
-                    });
+                    return Err(BalloonError::Parse { line, reason: "non-finite number".into() });
                 }
             }
             if !(-90.0..=90.0).contains(&v[1]) {
-                return Err(BalloonError::Parse {
-                    line,
-                    reason: format!("elevation {} outside -90..90", v[1]),
-                });
+                return Err(BalloonError::Parse { line, reason: format!("elevation {} outside -90..90", v[1]) });
             }
             if !(-180.0..=360.0).contains(&v[0]) {
-                return Err(BalloonError::Parse {
-                    line,
-                    reason: format!("azimuth {} outside -180..360", v[0]),
-                });
+                return Err(BalloonError::Parse { line, reason: format!("azimuth {} outside -180..360", v[0]) });
             }
             let mut g = [0.0_f32; 8];
             g.copy_from_slice(&v[2..10]);
@@ -320,20 +272,14 @@ impl Balloon {
         els.sort_by(|a, b| a.total_cmp(b));
         els.dedup();
         if azs.len() * els.len() != points.len() {
-            return Err(BalloonError::IncompleteGrid {
-                expected: azs.len() * els.len(),
-                found: points.len(),
-            });
+            return Err(BalloonError::IncompleteGrid { expected: azs.len() * els.len(), found: points.len() });
         }
         let mut grid: Vec<Option<[f32; 8]>> = vec![None; points.len()];
         for (a, e, g) in &points {
             let i = azs.iter().position(|x| x == a).unwrap_or(0);
             let j = els.iter().position(|x| x == e).unwrap_or(0);
             if grid[j * azs.len() + i].is_some() {
-                return Err(BalloonError::DuplicatePoint {
-                    azimuth: *a,
-                    elevation: *e,
-                });
+                return Err(BalloonError::DuplicatePoint { azimuth: *a, elevation: *e });
             }
             grid[j * azs.len() + i] = Some(*g);
         }
@@ -356,22 +302,11 @@ impl Balloon {
     }
 
     fn eval(&self, azimuth_deg: f32, elevation_deg: f32) -> [f32; 8] {
-        let el = if elevation_deg.is_finite() {
-            elevation_deg.clamp(-90.0, 90.0)
-        } else {
-            0.0
-        };
-        let az = if azimuth_deg.is_finite() {
-            azimuth_deg.rem_euclid(360.0)
-        } else {
-            0.0
-        };
+        let el = if elevation_deg.is_finite() { elevation_deg.clamp(-90.0, 90.0) } else { 0.0 };
+        let az = if azimuth_deg.is_finite() { azimuth_deg.rem_euclid(360.0) } else { 0.0 };
         let na = self.az.len();
         // Elevation cell.
-        let j1 = self
-            .el
-            .partition_point(|&e| e <= el)
-            .clamp(1, self.el.len() - 1);
+        let j1 = self.el.partition_point(|&e| e <= el).clamp(1, self.el.len() - 1);
         let j0 = j1 - 1;
         let tv = ((el - self.el[j0]) / (self.el[j1] - self.el[j0])).clamp(0.0, 1.0);
         // Azimuth cell (wrapping).
@@ -379,23 +314,9 @@ impl Balloon {
             (0, 0, 0.0)
         } else {
             let k = self.az.partition_point(|&a| a <= az);
-            let (i0, i1) = if k == 0 {
-                (na - 1, 0)
-            } else if k == na {
-                (na - 1, 0)
-            } else {
-                (k - 1, k)
-            };
-            let a0 = if k == 0 {
-                self.az[na - 1] - 360.0
-            } else {
-                self.az[i0]
-            };
-            let a1 = if k == na {
-                self.az[0] + 360.0
-            } else {
-                self.az[i1]
-            };
+            let (i0, i1) = if k == 0 { (na - 1, 0) } else if k == na { (na - 1, 0) } else { (k - 1, k) };
+            let a0 = if k == 0 { self.az[na - 1] - 360.0 } else { self.az[i0] };
+            let a1 = if k == na { self.az[0] + 360.0 } else { self.az[i1] };
             (i0, i1, ((az - a0) / (a1 - a0)).clamp(0.0, 1.0))
         };
         let g = |j: usize, i: usize| &self.gains[j * na + i];
@@ -412,12 +333,7 @@ impl Balloon {
     /// Per-band gain for a sound leaving along `dir` from an emitter whose forward axis is
     /// `forward` (`up_override` replaces the balloon's roll reference). Degenerate input (zero
     /// vectors) reads as on-axis (all ones).
-    pub fn band_gains(
-        &self,
-        forward: [f32; 3],
-        up_override: Option<[f32; 3]>,
-        dir: [f32; 3],
-    ) -> Band8 {
+    pub fn band_gains(&self, forward: [f32; 3], up_override: Option<[f32; 3]>, dir: [f32; 3]) -> Band8 {
         let (Some(f), Some(d)) = (normalize(forward), normalize(dir)) else {
             return Band8::splat(1.0);
         };
@@ -478,10 +394,7 @@ impl Balloon {
                     (self.az[0] + 360.0 - self.az[na - 1]) as f64
                 };
                 let (g00, g10) = (&self.gains[j * na + i0], &self.gains[j * na + i1]);
-                let (g01, g11) = (
-                    &self.gains[(j + 1) * na + i0],
-                    &self.gains[(j + 1) * na + i1],
-                );
+                let (g01, g11) = (&self.gains[(j + 1) * na + i0], &self.gains[(j + 1) * na + i1]);
                 for &(v, wv) in &nodes {
                     let el = (e0 + (e1 - e0) * v).to_radians();
                     let wcos = el.cos() * wv * (e1 - e0).to_radians();
@@ -510,11 +423,7 @@ fn frame(f: [f32; 3], up: [f32; 3]) -> Option<([f32; 3], [f32; 3])> {
     let mut u0 = normalize(up).unwrap_or([0.0, 1.0, 0.0]);
     let mut r = cross(f, u0);
     if dot(r, r) < 1e-8 {
-        u0 = if f[0].abs() < 0.9 {
-            [1.0, 0.0, 0.0]
-        } else {
-            [0.0, 1.0, 0.0]
-        };
+        u0 = if f[0].abs() < 0.9 { [1.0, 0.0, 0.0] } else { [0.0, 1.0, 0.0] };
         r = cross(f, u0);
     }
     let r = normalize(r)?;
@@ -523,11 +432,7 @@ fn frame(f: [f32; 3], up: [f32; 3]) -> Option<([f32; 3], [f32; 3])> {
 }
 
 fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
+    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
 }
 
 fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
@@ -567,35 +472,19 @@ mod tests {
     #[test]
     fn reproduces_on_axis_90_and_180_per_band_within_half_a_db() {
         let b = synthetic();
-        for (name, az, el) in [
-            ("on-axis", 0.0, 0.0),
-            ("90 deg right", 90.0, 0.0),
-            ("90 deg left", 270.0, 0.0),
-            ("90 deg up", 0.0, 90.0),
-            ("180", 180.0, 0.0),
-        ] {
+        for (name, az, el) in [("on-axis", 0.0, 0.0), ("90 deg right", 90.0, 0.0), ("90 deg left", 270.0, 0.0), ("90 deg up", 0.0, 90.0), ("180", 180.0, 0.0)] {
             let want = analytic_db(az, el, &EXPS);
             let got = b.gains_at(az, el);
             for k in 0..8 {
                 let w = want[k].max(-60.0);
-                assert!(
-                    (db(got.0[k]) - w).abs() < 0.5,
-                    "{name} band {k}: table {} dB vs analytic {w} dB",
-                    db(got.0[k])
-                );
+                assert!((db(got.0[k]) - w).abs() < 0.5, "{name} band {k}: table {} dB vs analytic {w} dB", db(got.0[k]));
             }
         }
         // Between nodes, bilinear interpolation of a 10 degree grid stays within 0.5 dB away from the
         // pattern null (a null is a -50 dB spike that no 10 degree grid resolves; a 175 deg probe
         // would read +6 dB there, which is the nature of any tabulated deep null).
         let mut worst = 0.0f32;
-        for (az, el) in [
-            (5.0, 0.0),
-            (45.0, 20.0),
-            (95.0, -35.0),
-            (135.0, 5.0),
-            (225.0, 15.0),
-        ] {
+        for (az, el) in [(5.0, 0.0), (45.0, 20.0), (95.0, -35.0), (135.0, 5.0), (225.0, 15.0)] {
             let want = analytic_db(az, el, &EXPS);
             let got = b.gains_at(az, el);
             for k in 0..8 {
@@ -629,25 +518,11 @@ mod tests {
             [v; 8]
         })
         .unwrap();
-        let top: Vec<f32> = (0..360)
-            .step_by(7)
-            .map(|a| b.gains_at(a as f32, 89.9).0[3])
-            .collect();
-        let (lo, hi) = top
-            .iter()
-            .fold((f32::MAX, f32::MIN), |(l, h), &v| (l.min(v), h.max(v)));
-        assert!(
-            hi - lo < 2e-3,
-            "values around the pole differ by {}",
-            hi - lo
-        );
-        let bottom: Vec<f32> = (0..360)
-            .step_by(7)
-            .map(|a| b.gains_at(a as f32, -89.9).0[3])
-            .collect();
-        let (lo, hi) = bottom
-            .iter()
-            .fold((f32::MAX, f32::MIN), |(l, h), &v| (l.min(v), h.max(v)));
+        let top: Vec<f32> = (0..360).step_by(7).map(|a| b.gains_at(a as f32, 89.9).0[3]).collect();
+        let (lo, hi) = top.iter().fold((f32::MAX, f32::MIN), |(l, h), &v| (l.min(v), h.max(v)));
+        assert!(hi - lo < 2e-3, "values around the pole differ by {}", hi - lo);
+        let bottom: Vec<f32> = (0..360).step_by(7).map(|a| b.gains_at(a as f32, -89.9).0[3]).collect();
+        let (lo, hi) = bottom.iter().fold((f32::MAX, f32::MIN), |(l, h), &v| (l.min(v), h.max(v)));
         assert!(hi - lo < 2e-3);
         // Seam: 359.99 vs 0.01 degrees.
         for el in [-60.0, 0.0, 33.0] {
@@ -682,11 +557,7 @@ mod tests {
         let p = b.diffuse_field_power();
         for k in 0..8 {
             let bf = brute_force_mean_square(&b, k);
-            assert!(
-                ((p.0[k] as f64) / bf - 1.0).abs() < 2e-3,
-                "band {k}: quadrature {} vs brute force {bf}",
-                p.0[k]
-            );
+            assert!(((p.0[k] as f64) / bf - 1.0).abs() < 2e-3, "band {k}: quadrature {} vs brute force {bf}", p.0[k]);
         }
         // Analytic cross-check: ((1+cos t)/2)^2 averages to 1/3 over the sphere (exponent 1.0, band 5).
         assert!((p.0[5] - 1.0 / 3.0).abs() < 0.005, "{}", p.0[5]);
@@ -705,11 +576,8 @@ mod tests {
         for &el in &[-90.0, 0.0, 90.0] {
             for &az in &[0.0, 90.0, -180.0, -90.0] {
                 let a: f32 = az;
-                let g =
-                    -6.0 * (1.0 - (a.to_radians().cos() * (el as f32).to_radians().cos())) / 2.0;
-                text.push_str(&format!(
-                    "{az}, {el}, {g}, {g}, {g}, {g}, {g}, {g}, {g}, {g} # row\n"
-                ));
+                let g = -6.0 * (1.0 - (a.to_radians().cos() * (el as f32).to_radians().cos())) / 2.0;
+                text.push_str(&format!("{az}, {el}, {g}, {g}, {g}, {g}, {g}, {g}, {g}, {g} # row\n"));
             }
         }
         let b = Balloon::parse(&text).unwrap();
@@ -717,48 +585,25 @@ mod tests {
         assert!((db(b.gains_at(180.0, 0.0).0[0]) + 6.0).abs() < 0.01);
         assert!((db(b.gains_at(90.0, 0.0).0[0]) + 3.0).abs() < 0.01);
         // Tabs / semicolons / missing header work too.
-        let tsv = text
-            .lines()
-            .filter(|l| !l.starts_with("azimuth_deg"))
-            .map(|l| l.replace(", ", "\t"))
-            .collect::<Vec<_>>()
-            .join("\n");
+        let tsv = text.lines().filter(|l| !l.starts_with("azimuth_deg")).map(|l| l.replace(", ", "\t")).collect::<Vec<_>>().join("\n");
         assert_eq!(Balloon::parse(&tsv).unwrap(), b);
     }
 
     #[test]
     fn parser_and_constructor_reject_bad_tables() {
-        assert!(matches!(
-            Balloon::parse("0, 0, 1, 2, 3"),
-            Err(BalloonError::Parse { line: 1, .. })
-        ));
-        assert!(matches!(
-            Balloon::parse("0, 95, 0,0,0,0,0,0,0,0"),
-            Err(BalloonError::Parse { .. })
-        ));
-        assert!(matches!(
-            Balloon::parse("0, 0, x,0,0,0,0,0,0,0\n1, 0, 0,0,0,0,0,0,0,0\n"),
-            Err(BalloonError::Parse { line: 1, .. }) | Err(BalloonError::Parse { line: 2, .. })
-        ));
+        assert!(matches!(Balloon::parse("0, 0, 1, 2, 3"), Err(BalloonError::Parse { line: 1, .. })));
+        assert!(matches!(Balloon::parse("0, 95, 0,0,0,0,0,0,0,0"), Err(BalloonError::Parse { .. })));
+        assert!(matches!(Balloon::parse("0, 0, x,0,0,0,0,0,0,0\n1, 0, 0,0,0,0,0,0,0,0\n"), Err(BalloonError::Parse { line: 1, .. }) | Err(BalloonError::Parse { line: 2, .. })));
         // Missing grid cell: 2 azimuths x 2 elevations with only 3 points.
         let t = "0,0,0,0,0,0,0,0,0,0\n90,0,0,0,0,0,0,0,0,0\n0,45,0,0,0,0,0,0,0,0\n";
-        assert!(matches!(
-            Balloon::parse(t),
-            Err(BalloonError::IncompleteGrid { .. })
-        ));
+        assert!(matches!(Balloon::parse(t), Err(BalloonError::IncompleteGrid { .. })));
         // Duplicate point.
         let d = "0,0,0,0,0,0,0,0,0,0\n0,0,1,0,0,0,0,0,0,0\n";
         assert!(Balloon::parse(d).is_err());
         assert_eq!(Balloon::parse("# nothing\n"), Err(BalloonError::BadSize));
-        assert!(matches!(
-            Balloon::new(&[0.0], &[0.0], &[[f32::NAN; 8]]),
-            Err(BalloonError::OutOfRange(_))
-        ));
+        assert!(matches!(Balloon::new(&[0.0], &[0.0], &[[f32::NAN; 8]]), Err(BalloonError::OutOfRange(_))));
         // A silent axis cannot be normalised.
-        assert_eq!(
-            Balloon::new(&[0.0, 90.0], &[0.0], &[[-300.0; 8], [0.0; 8]]),
-            Err(BalloonError::SilentOnAxis)
-        );
+        assert_eq!(Balloon::new(&[0.0, 90.0], &[0.0], &[[-300.0; 8], [0.0; 8]]), Err(BalloonError::SilentOnAxis));
     }
 
     #[test]
@@ -771,14 +616,8 @@ mod tests {
         assert!(behind < 0.01, "{behind}");
         let right = b.band_gains(f, None, [1.0, 0.0, 0.0]).0[5];
         let left = b.band_gains(f, None, [-1.0, 0.0, 0.0]).0[5];
-        assert!(
-            (right - 0.5).abs() < 0.02 && (left - 0.5).abs() < 0.02,
-            "{right} {left}"
-        );
+        assert!((right - 0.5).abs() < 0.02 && (left - 0.5).abs() < 0.02, "{right} {left}");
         // Degenerate vectors read as on-axis.
-        assert_eq!(
-            b.band_gains([0.0; 3], None, [1.0, 0.0, 0.0]),
-            Band8::splat(1.0)
-        );
+        assert_eq!(b.band_gains([0.0; 3], None, [1.0, 0.0, 0.0]), Band8::splat(1.0));
     }
 }

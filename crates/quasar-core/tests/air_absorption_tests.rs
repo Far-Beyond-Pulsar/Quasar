@@ -34,14 +34,7 @@ fn magnitudes_at_20c_50rh_are_in_the_published_range() {
 
 #[test]
 fn monotonic_with_frequency_across_the_audio_band() {
-    for (t, rh) in [
-        (-10.0, 30.0),
-        (0.0, 70.0),
-        (20.0, 10.0),
-        (20.0, 50.0),
-        (20.0, 100.0),
-        (40.0, 90.0),
-    ] {
+    for (t, rh) in [(-10.0, 30.0), (0.0, 70.0), (20.0, 10.0), (20.0, 50.0), (20.0, 100.0), (40.0, 90.0)] {
         let mut prev = 0.0_f32;
         for f in FREQ_BAND_CENTRES {
             let v = a(f, t, rh);
@@ -72,12 +65,7 @@ fn finite_everywhere_in_the_valid_range_including_the_old_nan_point() {
         t += 1.0;
     }
     // Out-of-range / NaN inputs are clamped, never poison the gains.
-    for v in [
-        a(1000.0, f32::NAN, 50.0),
-        a(1000.0, 20.0, f32::NAN),
-        a(1000.0, 500.0, 1000.0),
-        a(f32::NAN, 20.0, 50.0),
-    ] {
+    for v in [a(1000.0, f32::NAN, 50.0), a(1000.0, 20.0, f32::NAN), a(1000.0, 500.0, 1000.0), a(f32::NAN, 20.0, 50.0)] {
         assert!(v.is_finite());
     }
 }
@@ -103,13 +91,7 @@ fn gain_is_db_not_nepers() {
     }
     // 8 kHz over 100 m loses several dB, but not more than ~20.
     let loss_db = -20.0 * g.0[7].log10();
-    assert!(
-        (3.0..20.0).contains(&loss_db),
-        "8 kHz / 100 m: {loss_db} dB"
-    );
+    assert!((3.0..20.0).contains(&loss_db), "8 kHz / 100 m: {loss_db} dB");
     // Zero distance = unity.
-    assert!(air_absorption_gain(0.0, 20.0, 50.0)
-        .0
-        .iter()
-        .all(|&x| x == 1.0));
+    assert!(air_absorption_gain(0.0, 20.0, 50.0).0.iter().all(|&x| x == 1.0));
 }

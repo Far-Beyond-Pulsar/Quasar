@@ -66,32 +66,12 @@ impl DistanceModel {
     /// Linear amplitude gain at `distance` metres. Always finite and `>= 0`;
     /// NaN distances read as the minimum distance. No allocation, no panics.
     pub fn gain(&self, distance: f32) -> f32 {
-        let r = if self.reference_distance.is_finite() {
-            self.reference_distance.max(1e-6)
-        } else {
-            1.0
-        };
-        let rolloff = if self.rolloff_factor.is_finite() {
-            self.rolloff_factor.max(0.0)
-        } else {
-            1.0
-        };
-        let min_d = if self.min_distance.is_finite() {
-            self.min_distance.max(0.0)
-        } else {
-            0.0
-        };
-        let max_d = if self.max_distance.is_nan() {
-            f32::MAX
-        } else {
-            self.max_distance.max(min_d)
-        };
+        let r = if self.reference_distance.is_finite() { self.reference_distance.max(1e-6) } else { 1.0 };
+        let rolloff = if self.rolloff_factor.is_finite() { self.rolloff_factor.max(0.0) } else { 1.0 };
+        let min_d = if self.min_distance.is_finite() { self.min_distance.max(0.0) } else { 0.0 };
+        let max_d = if self.max_distance.is_nan() { f32::MAX } else { self.max_distance.max(min_d) };
 
-        let d = if distance.is_nan() {
-            min_d
-        } else {
-            distance.max(min_d).min(max_d)
-        };
+        let d = if distance.is_nan() { min_d } else { distance.max(min_d).min(max_d) };
 
         let g = match self.curve {
             DistanceCurve::Inverse => r / (r + rolloff * (d - r)).max(1e-6 * r),
@@ -105,10 +85,6 @@ impl DistanceModel {
             }
             DistanceCurve::Exponential => (d / r).max(1e-6).powf(-rolloff),
         };
-        if g.is_finite() {
-            g.max(0.0)
-        } else {
-            0.0
-        }
+        if g.is_finite() { g.max(0.0) } else { 0.0 }
     }
 }
