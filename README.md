@@ -13,7 +13,7 @@ device, no thread of its own.
 
 | Crate | What it is |
 |---|---|
-| `quasar-audio` (`crates/quasar`) | Playback: reads WAV, Ogg Vorbis, MP3 and FLAC whole or as a stream, mixes thousands of voices of which the ones that matter are heard, buses with filters, compressor and ducking, the shared reverberation, early reflections, speakers up to 7.1, headphones through a measured head, and impacts and footsteps made from what things are of (`made`) |
+| `quasar-audio` (`crates/quasar`) | Playback: reads WAV, Ogg Vorbis, MP3 and FLAC whole or as a stream, mixes thousands of voices of which the ones that matter are heard, buses with filters, compressor and ducking, the shared reverberation, early reflections, speakers up to 7.1, and headphones through a measured head |
 | `quasar-space` | Propagation: cuts a level's open space into boxes, joins them at their openings, and finds the ways sound takes with one search from the listener. Doors, portals, what walls are made of, what a place echoes |
 | `quasar-dsp` | Signal processing: panning (VBAP, DBAP), the patch bay, the feedback delay network, the limiter and output safety, downmixes, bass management, speaker calibration, channel orders, delays, filters |
 | `quasar-core` | What needs no processing: octave bands, air absorption, distance curves, directional speakers (patterns, measured balloons), the wait-free queue |
@@ -34,23 +34,11 @@ For the ways through a level, make a `Tile` from what is solid in each 16 m squa
 `Search` how each sound is heard ([`crates/quasar-space/tests/level`](crates/quasar-space/tests/level) is the shortest
 whole example).
 
-## Sounds that no file has
-
-`made::Strike` and `made::Step` make the sound of two things that meet and of a foot on the ground, from what they are
-made of, their size and weight, and how fast they meet. Each takes up to 10 ms, so make them where files are read; what
-comes out is a `Clip` like any file's. To listen to all of them:
-
-```
-cargo run --release -p quasar-audio --example made -- <folder>
-```
-
 ## What it holds itself to
 
 - The mixer allocates, locks and waits for nothing: `crates/quasar/tests/realtime.rs` counts.
 - Ways are compared with the exact shortest ones through random rooms: `crates/quasar-space/tests/ways.rs`.
 - Headphones are compared with the head they were measured from: `crates/quasar/head/README.md`.
-- A made sound rings at the pitches of the thing by the formulas for bars and plates, longer for metal than for glass and
-  wood, brighter when it is hit harder: `crates/quasar/tests/made.rs`, `src/made/ring.rs`.
 - Reverberation times, panning, resampling and the limiter against their published formulas: `crates/quasar-dsp/tests`.
 
 ```

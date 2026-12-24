@@ -23,7 +23,6 @@
 //!   matter most.
 //! - [`output`]: that signal at the device's rate, channels and buffer size.
 //! - [`resampler`]: from one rate to another.
-//! - [`made`]: sounds that no file has: things that strike each other, steps.
 //!
 //! The signal processing is `quasar-dsp`'s, and how sound travels through a
 //! level is `quasar-space`'s.
@@ -60,7 +59,6 @@ pub mod desk;
 pub mod feed;
 pub mod head;
 pub mod loudness;
-pub mod made;
 pub mod mixer;
 pub mod output;
 pub mod reel;
