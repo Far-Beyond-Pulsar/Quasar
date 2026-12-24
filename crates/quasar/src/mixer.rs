@@ -92,6 +92,8 @@ struct Shared {
     most_heard: AtomicUsize,
     /// Voices that are on their way to the mixer.
     coming: AtomicUsize,
+    /// Grows as a [`Batch`] begins and as it ends: odd while one is sent.
+    batches: AtomicUsize,
     playing: AtomicUsize,
     mixed: AtomicUsize,
     /// Share of a block's time its mixing took, as `f32` bits.
@@ -130,35 +132,23 @@ impl MixerHandle {
     /// Start `voice`. One too many (see [`Mixer::new`]) ends at once, and
     /// `false` is returned.
     pub fn play(&self, voice: Voice) -> bool {
-        self.send(Item::Voice(voice))
+        self.batch().play(voice)
     }
 
     /// Start all the voices of `feed` in the same block, or none of them, as
     /// [`play`](Self::play) does.
     pub fn play_feed(&self, feed: Feed) -> bool {
-        self.send(Item::Feed(feed))
+        self.batch().play_feed(feed)
     }
 
-    fn send(&self, item: Item) -> bool {
+    /// Start several sounds on the same sample: the mixer takes what is
+    /// played through the batch once that is dropped. Until then it takes
+    /// nothing else either, and no other thread can play a sound.
+    pub fn batch(&self) -> Batch<'_> {
         self.sweep();
-        let refused = {
-            let mut new = self.new.lock().unwrap_or_else(PoisonError::into_inner);
-            let count = item.voices().len();
-            // In this order: what arrives in between then counts twice, not
-            // never.
-            let coming = self.shared.coming.load(Ordering::Acquire);
-            let playing = coming + self.shared.playing.load(Ordering::Acquire);
-            if playing + count <= self.most_playing {
-                self.shared.coming.fetch_add(count, Ordering::Relaxed);
-                new.push(item).err()
-            } else {
-                Some(item)
-            }
-        };
-        for voice in refused.iter().flat_map(Item::voices) {
-            voice.control.finish();
-        }
-        refused.is_none()
+        let new = self.new.lock().unwrap_or_else(PoisonError::into_inner);
+        self.shared.batches.fetch_add(1, Ordering::SeqCst);
+        Batch { handle: self, new }
     }
 
     /// Free the sounds that have ended, and what the mixer no longer uses.
@@ -230,6 +220,49 @@ impl MixerHandle {
     }
 }
 
+/// Sounds that start together ([`MixerHandle::batch`]).
+pub struct Batch<'a> {
+    handle: &'a MixerHandle,
+    new: MutexGuard<'a, SpscProducer<Item>>,
+}
+
+impl Batch<'_> {
+    /// As [`MixerHandle::play`].
+    pub fn play(&mut self, voice: Voice) -> bool {
+        self.send(Item::Voice(voice))
+    }
+
+    /// As [`MixerHandle::play_feed`].
+    pub fn play_feed(&mut self, feed: Feed) -> bool {
+        self.send(Item::Feed(feed))
+    }
+
+    fn send(&mut self, item: Item) -> bool {
+        let shared = &self.handle.shared;
+        let count = item.voices().len();
+        // In this order: what arrives in between then counts twice, not
+        // never.
+        let coming = shared.coming.load(Ordering::Acquire);
+        let playing = coming + shared.playing.load(Ordering::Acquire);
+        let refused = if playing + count <= self.handle.most_playing {
+            shared.coming.fetch_add(count, Ordering::Relaxed);
+            self.new.push(item).err()
+        } else {
+            Some(item)
+        };
+        for voice in refused.iter().flat_map(Item::voices) {
+            voice.control.finish();
+        }
+        refused.is_none()
+    }
+}
+
+impl Drop for Batch<'_> {
+    fn drop(&mut self) {
+        self.handle.shared.batches.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
 /// See the module.
 pub struct Mixer {
     new: SpscConsumer<Item>,
@@ -269,6 +302,7 @@ impl Mixer {
             held: AtomicBool::new(false),
             most_heard: AtomicUsize::new(usize::MAX),
             coming: AtomicUsize::new(0),
+            batches: AtomicUsize::new(0),
             playing: AtomicUsize::new(0),
             mixed: AtomicUsize::new(0),
             load: AtomicU32::new(0),
@@ -465,6 +499,17 @@ impl Mixer {
             .store(self.voices.len(), Ordering::Release);
     }
 
+    /// How many items were sent, of whole batches only.
+    fn sent(&self) -> usize {
+        let before = self.shared.batches.load(Ordering::SeqCst);
+        let sent = self.new.len();
+        // With the same batches after as before, those that `sent` has any
+        // items of had ended.
+        let is_whole =
+            before.is_multiple_of(2) && self.shared.batches.load(Ordering::SeqCst) == before;
+        if is_whole { sent } else { 0 }
+    }
+
     /// Take what was started, once the feeds whose voices have all ended have
     /// made way. There is room: the handle counts.
     fn take_new(&mut self) {
@@ -477,7 +522,8 @@ impl Mixer {
         }
         while self.feeds.pop_if(|last| last.is_none()).is_some() {}
         let before = self.voices.len();
-        while let Some(item) = self.new.pop() {
+        for _ in 0..self.sent() {
+            let Some(item) = self.new.pop() else { break };
             match item {
                 Item::Voice(voice) => self.voices.push(voice),
                 Item::Feed(mut feed) => {
@@ -532,13 +578,21 @@ impl Mixer {
         }
     }
 
-    /// Mark the `most` loudest audible sounds as heard.
+    /// Mark the `most` loudest audible sounds as heard, of those that begin or
+    /// go on in this block.
     fn choose(&mut self, most: usize) {
         self.ranks.clear();
+        for feed in self.feeds.iter_mut().flatten() {
+            feed.look_ahead();
+        }
         for (index, voice) in self.voices.iter_mut().enumerate() {
+            match voice.tap().map(|tap| tap.feed) {
+                Some(at) => voice.waits = self.feeds[at].as_ref().is_some_and(|feed| feed.waits),
+                None => voice.look_ahead(),
+            }
             let place = self.desk.place(voice.bus);
             let rank = voice.control.score() * self.desk.heard_at(place);
-            if voice.follow_bus() && rank > INAUDIBLE && self.desk.goes(place) {
+            if voice.follow_bus() && rank > INAUDIBLE && self.desk.goes(place) && !voice.waits {
                 let rank = if voice.heard { rank * TAKES_OVER } else { rank };
                 self.ranks.push((rank, index as u32));
             }

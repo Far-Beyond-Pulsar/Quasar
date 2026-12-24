@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use crate::stream::StreamReader;
-use crate::{BLOCK, Clip, RATE};
+use crate::{BLOCK, Clip, RATE, VoiceControl};
 
 /// What is played.
 pub enum Sound {
@@ -24,14 +24,26 @@ pub(crate) const READ: usize = BLOCK * 4 + 4;
 pub(crate) struct Reel {
     sound: Sound,
     looping: bool,
-    /// Frames of the sound played; a loop counts on.
+    /// Frames of the sound played; a loop counts on. Below 0 it has yet to
+    /// begin, and at minus infinity nobody knows when it will.
     position: f64,
+    leader: Option<Box<Leader>>,
     /// Frames of the sound to a frame of the mix, at the last block's end.
     step: f64,
     begun: bool,
     /// A stream that has nothing to give next where it is heard: it waits
     /// there.
     dry: bool,
+}
+
+/// What a sound that starts after another one waits for.
+struct Leader {
+    /// Kept as long as the reel: the mixer's thread frees nothing.
+    control: Arc<VoiceControl>,
+    /// Frames into the leader's sound.
+    at: f64,
+    /// Where the reel is then.
+    from: f64,
 }
 
 /// The frames of a block, to be copied channel by channel.
@@ -54,7 +66,8 @@ impl Reel {
         Self {
             sound,
             looping,
-            position: (from.max(0.0) * f64::from(RATE)).round(),
+            position: (from * f64::from(RATE)).round(),
+            leader: None,
             step: 1.0,
             begun: false,
             dry: false,
@@ -63,6 +76,39 @@ impl Reel {
 
     pub(crate) fn position(&self) -> f64 {
         self.position
+    }
+
+    /// Count from where `leader` is `at` seconds into its sound.
+    pub(crate) fn follow(&mut self, leader: Arc<VoiceControl>, at: f64) {
+        self.leader = Some(Box::new(Leader {
+            control: leader,
+            at: at * f64::from(RATE),
+            from: self.position.min(0.0),
+        }));
+        self.position = f64::NEG_INFINITY;
+    }
+
+    /// Whether some of the sound is in the next block. Asked before any voice
+    /// has played its part of that.
+    pub(crate) fn is_due(&mut self, pitch: f32) -> bool {
+        if self.position == f64::NEG_INFINITY
+            && let Some(Leader { control, at, from }) = self.leader.as_deref()
+        {
+            let left = if control.is_finished() {
+                0.0
+            } else {
+                (at - control.position()) / f64::from(control.pitch())
+            };
+            if left < BLOCK as f64 {
+                self.position = from - left.max(0.0).round() * f64::from(pitch);
+            }
+        }
+        self.position + BLOCK as f64 * f64::from(pitch) > 0.0
+    }
+
+    /// Let a block pass in which it does not begin.
+    pub(crate) fn wait(&mut self, pitch: f32) {
+        self.position += BLOCK as f64 * f64::from(pitch);
     }
 
     pub(crate) fn channels(&self) -> usize {
@@ -188,7 +234,13 @@ impl Reel {
         scratch: &mut [f32; READ],
     ) {
         let read = |out: &mut [f32]| match &self.sound {
-            Sound::Clip(clip) => clip.read(channel, turn.first, self.looping, out),
+            Sound::Clip(clip) => {
+                // A loop comes round to its end, but not before its start.
+                let before = turn.first.min(0).unsigned_abs() as usize;
+                let (silent, out) = out.split_at_mut(before.min(out.len()));
+                silent.fill(0.0);
+                clip.read(channel, turn.first.max(0), self.looping, out);
+            }
             Sound::Stream(stream) => stream.copy(channel, turn.first, out),
             Sound::Silence(_) => out.fill(0.0),
         };

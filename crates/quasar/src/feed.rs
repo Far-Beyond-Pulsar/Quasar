@@ -31,6 +31,10 @@ pub struct Feed {
     pub(crate) left: usize,
     /// What the voices want of the next block.
     pub(crate) wanted: Wanted,
+    /// The pitch it goes on at, to tell when it begins.
+    pitch: f32,
+    /// It has yet to begin, and not in the next block.
+    pub(crate) waits: bool,
     played: bool,
     over: bool,
 }
@@ -60,6 +64,7 @@ impl Feed {
                 Voice::tapping(control, Tap::new(start.mono || channels == 1), start)
             })
             .collect();
+        let pitch = voices.first().map_or(1.0, |voice| voice.control.pitch());
         for voice in &voices {
             voice.control.set_company(voices.len());
         }
@@ -70,9 +75,23 @@ impl Feed {
             left: voices.len(),
             voices,
             wanted: Wanted::default(),
+            pitch,
+            waits: false,
             played: false,
             over: false,
         }
+    }
+
+    /// Start when `leader` is `at` seconds into its own sound, all voices
+    /// together ([`Voice::after`]).
+    pub fn after(mut self, leader: Arc<VoiceControl>, at: f64) -> Self {
+        self.reel.follow(leader, at);
+        self
+    }
+
+    /// Look whether it begins, or goes on, in the next block.
+    pub(crate) fn look_ahead(&mut self) {
+        self.waits = !self.reel.is_due(self.pitch);
     }
 
     pub(crate) fn position(&self) -> f64 {
@@ -105,6 +124,11 @@ impl Feed {
         let wanted = std::mem::take(&mut self.wanted);
         self.played = false;
         if !wanted.goes || self.over {
+            return;
+        }
+        self.pitch = wanted.pitch;
+        if self.waits {
+            self.reel.wait(wanted.pitch);
             return;
         }
         if wanted.channels == 0 {

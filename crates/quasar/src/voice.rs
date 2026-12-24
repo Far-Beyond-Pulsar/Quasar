@@ -45,7 +45,7 @@ pub struct VoiceControl {
     stopping: AtomicBool,
     finished: AtomicBool,
     mixed: AtomicBool,
-    /// Frames played, as `f64` bits.
+    /// Frames played, as `f64` bits; below 0 while it has yet to begin.
     position: AtomicU64,
 }
 
@@ -65,7 +65,7 @@ impl VoiceControl {
             stopping: AtomicBool::new(false),
             finished: AtomicBool::new(false),
             mixed: AtomicBool::new(false),
-            position: AtomicU64::new(0),
+            position: AtomicU64::new(f64::NEG_INFINITY.to_bits()),
         })
     }
 
@@ -196,7 +196,21 @@ impl VoiceControl {
 
     /// Seconds played so far, at the sound's own speed. A loop counts on.
     pub fn seconds(&self) -> f64 {
-        f64::from_bits(self.position.load(Ordering::Relaxed)) / f64::from(RATE)
+        self.position().max(0.0) / f64::from(RATE)
+    }
+
+    /// Whether anything of it was played. One that is to start later
+    /// ([`Start::from`], [`Voice::after`]) has yet to begin.
+    pub fn has_begun(&self) -> bool {
+        self.position() >= 0.0
+    }
+
+    pub(crate) fn position(&self) -> f64 {
+        f64::from_bits(self.position.load(Ordering::Relaxed))
+    }
+
+    fn set_position(&self, frames: f64) {
+        self.position.store(frames.to_bits(), Ordering::Relaxed);
     }
 }
 
@@ -209,7 +223,8 @@ pub struct Start {
     pub mono: bool,
     /// Seconds to fade in.
     pub fade_in: f32,
-    /// Seconds into the sound to start at.
+    /// Seconds into the sound to start at. Below 0 it starts so much later,
+    /// to the sample: at -2, in two seconds.
     pub from: f64,
 }
 
@@ -270,6 +285,8 @@ pub struct Voice {
     pub(crate) bus: u32,
     /// Chosen to be heard.
     pub(crate) heard: bool,
+    /// It has yet to begin, and not in the next block.
+    pub(crate) waits: bool,
     begun: bool,
 }
 
@@ -350,7 +367,25 @@ impl Voice {
             source,
             start,
             heard: false,
+            waits: false,
             begun: false,
+        }
+    }
+
+    /// Start when `leader` is `at` seconds into its own sound (a loop counts
+    /// on), or once it has ended: what follows its last sample does so without
+    /// a gap. [`Start::from`] counts from there, and is 0 or less.
+    pub fn after(mut self, leader: Arc<VoiceControl>, at: f64) -> Self {
+        if let Source::Own(reel) = &mut self.source {
+            reel.follow(leader, at);
+        }
+        self
+    }
+
+    /// Look whether it begins, or goes on, in the next block.
+    pub(crate) fn look_ahead(&mut self) {
+        if let Source::Own(reel) = &mut self.source {
+            self.waits = !reel.is_due(self.control.pitch());
         }
     }
 
@@ -400,9 +435,7 @@ impl Voice {
             Source::Own(reel) => reel.position(),
             Source::Feed(_) => feed.map_or(0.0, Feed::position),
         };
-        self.control
-            .position
-            .store(position.to_bits(), Ordering::Relaxed);
+        self.control.set_position(position);
         if step == Step::Ended {
             self.control.finish();
         }
@@ -418,6 +451,12 @@ impl Voice {
         scratch: &mut Scratch,
     ) -> Step {
         let stopping = self.control.is_stopping();
+        if self.waits && !stopping {
+            if let Source::Own(reel) = &mut self.source {
+                reel.wait(self.control.pitch());
+            }
+            return Step::Unheard;
+        }
         let placed = self.control.placed();
         if !self.begun {
             // The first block has nothing to come from.
