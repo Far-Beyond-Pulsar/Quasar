@@ -525,7 +525,10 @@ impl Mixer {
         for _ in 0..self.sent() {
             let Some(item) = self.new.pop() else { break };
             match item {
-                Item::Voice(voice) => self.voices.push(voice),
+                Item::Voice(voice) => {
+                    voice.control.keep_pace();
+                    self.voices.push(voice);
+                }
                 Item::Feed(mut feed) => {
                     let free = self.feeds.iter().position(Option::is_none);
                     let place = free.unwrap_or(self.feeds.len());
@@ -533,6 +536,7 @@ impl Mixer {
                         if let Some(tap) = voice.tap() {
                             tap.feed = place;
                         }
+                        voice.control.keep_pace();
                         self.voices.push(voice);
                     }
                     if place == self.feeds.len() {
@@ -560,7 +564,7 @@ impl Mixer {
         for voice in &mut self.voices {
             let (is_heard, was_heard) = (voice.heard, voice.was_heard());
             let place = self.desk.place(voice.bus);
-            let (channel, pitch) = (voice.control.channel(), voice.control.pitch());
+            let (channel, pitch) = (voice.control.channel(), voice.control.pace());
             if let Some(tap) = voice.tap()
                 && let Some(feed) = &mut self.feeds[tap.feed]
                 && self.desk.goes(place)
@@ -586,13 +590,11 @@ impl Mixer {
             feed.look_ahead();
         }
         for (index, voice) in self.voices.iter_mut().enumerate() {
-            match voice.tap().map(|tap| tap.feed) {
-                Some(at) => voice.waits = self.feeds[at].as_ref().is_some_and(|feed| feed.waits),
-                None => voice.look_ahead(),
-            }
+            let feed = voice.tap().map(|tap| tap.feed);
+            let is_due = voice.look_ahead(feed.and_then(|at| self.feeds[at].as_ref()));
             let place = self.desk.place(voice.bus);
             let rank = voice.control.score() * self.desk.heard_at(place);
-            if voice.follow_bus() && rank > INAUDIBLE && self.desk.goes(place) && !voice.waits {
+            if voice.follow_bus() && rank > INAUDIBLE && self.desk.goes(place) && is_due {
                 let rank = if voice.heard { rank * TAKES_OVER } else { rank };
                 self.ranks.push((rank, index as u32));
             }

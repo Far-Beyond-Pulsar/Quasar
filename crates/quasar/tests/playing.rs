@@ -192,8 +192,9 @@ fn a_stop_fades_as_long_as_asked_and_a_fade_in_starts_silent() {
     play(&handle, &sound, &level(1.0), start);
     assert!(listen(&mut mixer, 1)[0].abs() < 0.01);
     let blocks = |seconds: f32| (seconds * RATE as f32 / BLOCK as f32) as usize;
+    // Halfway it has half the power, as one that fades out then does.
     let half = listen(&mut mixer, blocks(0.25));
-    assert!((half.last().unwrap() - 0.25).abs() < 0.02);
+    assert!((half.last().unwrap() - 0.5 * 0.5f32.sqrt()).abs() < 0.02);
     // Its level follows a change at once, whatever the fade.
     sound.place(Placed::centred(0.0));
     assert_eq!(listen(&mut mixer, blocks(0.03)).last(), Some(&0.0));

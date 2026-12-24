@@ -31,8 +31,10 @@ pub struct Feed {
     pub(crate) left: usize,
     /// What the voices want of the next block.
     pub(crate) wanted: Wanted,
-    /// The pitch it goes on at, to tell when it begins.
+    /// The pitch it goes on at.
     pitch: f32,
+    /// Where the last block began.
+    began: f64,
     /// It has yet to begin, and not in the next block.
     pub(crate) waits: bool,
     played: bool,
@@ -76,6 +78,7 @@ impl Feed {
             voices,
             wanted: Wanted::default(),
             pitch,
+            began: 0.0,
             waits: false,
             played: false,
             over: false,
@@ -85,7 +88,14 @@ impl Feed {
     /// Start when `leader` is `at` seconds into its own sound, all voices
     /// together ([`Voice::after`]).
     pub fn after(mut self, leader: Arc<VoiceControl>, at: f64) -> Self {
-        self.reel.follow(leader, at);
+        self.reel.follow(leader, at, false);
+        self
+    }
+
+    /// Start when `leader` is `at` seconds into its own sound and stay in time
+    /// with it, all voices together ([`Voice::along`]).
+    pub fn along(mut self, leader: Arc<VoiceControl>, at: f64) -> Self {
+        self.reel.follow(leader, at, true);
         self
     }
 
@@ -96,6 +106,25 @@ impl Feed {
 
     pub(crate) fn position(&self) -> f64 {
         self.reel.position()
+    }
+
+    /// [`Reel::place`].
+    pub(crate) fn place(&self) -> f64 {
+        self.reel.place()
+    }
+
+    /// [`Reel::first`].
+    pub(crate) fn first(&self) -> f64 {
+        self.reel.first()
+    }
+
+    /// Where the last block began.
+    pub(crate) fn began(&self) -> f64 {
+        self.began
+    }
+
+    pub(crate) fn pace(&self) -> f32 {
+        self.reel.pace()
     }
 
     /// Whether the last block was one of the sound's.
@@ -127,13 +156,14 @@ impl Feed {
             return;
         }
         self.pitch = wanted.pitch;
+        self.began = self.reel.position();
         if self.waits {
-            self.reel.wait(wanted.pitch);
+            self.reel.wait();
             return;
         }
         if wanted.channels == 0 {
-            self.reel.pass(wanted.pitch);
-        } else if let Some(turn) = self.reel.play(wanted.pitch, wanted.was_heard) {
+            self.reel.pass();
+        } else if let Some(turn) = self.reel.play(wanted.was_heard) {
             for channel in 0..self.whole.len() {
                 if wanted.channels & (1 << channel) != 0
                     && let Some(out) = self.block.channel_mut(channel as u16).first_chunk_mut()
