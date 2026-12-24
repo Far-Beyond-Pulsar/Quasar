@@ -207,7 +207,9 @@ fn read(path: &std::path::Path) -> Result<[Vec<f64>; 2], String> {
             b"data" => {
                 let data = file.get(body..body + length).ok_or("it is cut off")?;
                 let ear = |ear: usize| {
-                    data.chunks_exact(6)
+                    data.as_chunks::<6>()
+                        .0
+                        .iter()
                         .map(|frame| {
                             let sample = &frame[3 * ear..];
                             let high = i32::from_le_bytes([0, sample[0], sample[1], sample[2]]);

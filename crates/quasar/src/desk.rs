@@ -856,10 +856,12 @@ impl Squeeze {
         let kept = 1.0 - 1.0 / how.ratio.max(1.0);
         let makeup = amplitude(how.makeup);
         let [left, right] = heard;
-        let looks = left
-            .chunks_exact(Self::LOOK)
-            .zip(right.chunks_exact(Self::LOOK))
-            .zip(gains.chunks_exact_mut(Self::LOOK));
+        let (left, right) = (
+            left.as_chunks::<{ Self::LOOK }>().0,
+            right.as_chunks::<{ Self::LOOK }>().0,
+        );
+        let gains = gains.as_chunks_mut::<{ Self::LOOK }>().0;
+        let looks = left.iter().zip(right).zip(gains);
         let mut from = amplitude(self.reduction) * makeup;
         for ((left, right), gains) in looks {
             // Both ears by the louder one, or the middle would wander.

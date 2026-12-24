@@ -219,11 +219,12 @@ impl Path {
     /// four around it.
     fn along(&self, samples: &[f32], out: &mut [f32; BLOCK]) {
         const LANES: usize = 16;
-        let frames = self
-            .whole
-            .chunks_exact(LANES)
-            .zip(self.part.chunks_exact(LANES));
-        for (out, (whole, part)) in out.chunks_exact_mut(LANES).zip(frames) {
+        let (whole, part) = (
+            self.whole.as_chunks::<LANES>().0,
+            self.part.as_chunks::<LANES>().0,
+        );
+        let frames = whole.iter().zip(part);
+        for (out, (whole, part)) in out.as_chunks_mut::<LANES>().0.iter_mut().zip(frames) {
             // Gathered first, so that the arithmetic runs on many at a time.
             let mut near = [[0.0f32; LANES]; 4];
             for (lane, whole) in whole.iter().enumerate() {
