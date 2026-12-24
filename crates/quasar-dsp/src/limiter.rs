@@ -58,7 +58,7 @@
 //!   Accuracy (16x reference, see the tests): the grid values alone under-read a Nyquist sine by up
 //!   to 0.69 dB; with the parabolic refinement the worst under-read over a sine sweep is 0.19 dB (at
 //!   0.4 fs; below 0.02 dB up to 0.35 fs) and it never over-reads by more than 0.01 dB. To make the ceiling a guarantee the detector aims
-//!   [`TP_MARGIN`] (0.2 dB) below it, so a true-peak limiter engages 0.2 dB early.
+//!   `TP_MARGIN` (0.2 dB) below it, so a true-peak limiter engages 0.2 dB early.
 //! * **`dither_bits`.** `0` = off. Otherwise TPDF dither (sum of two independent uniform variables,
 //!   triangular in `-1 ..= +1` LSB, variance `LSB^2 / 6`) is added to every output sample, where
 //!   `LSB = 2^-(bits-1)` for a full scale of +-1. The stage does not quantise (the device does);

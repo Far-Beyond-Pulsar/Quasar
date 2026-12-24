@@ -1,7 +1,7 @@
 //! #91 DSP performance: measurement harness + golden-output regression.
 //!
-//! * `golden_*` tests (always run) replay deterministic scenarios through every hot DSP
-//!   component and compare the output against `tests/golden/*.f32`, recorded from the
+//! * `golden_*` tests (always run) replay deterministic scenarios through the hot DSP
+//!   components and compare the output against `tests/golden/*.f32`, recorded from the
 //!   scalar implementation that existed BEFORE the #91 optimisations. Tolerance: 1e-5
 //!   relative to the local magnitude (plus 1e-5 of the scenario peak as a floor for values
 //!   near zero crossings).
@@ -17,14 +17,8 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use quasar_core::bands::Band8;
-use quasar_core::param_exchange::{EarlyReflectionCoeffs, SpatialCoefficients};
 use quasar_dsp::audio_buffer::AudioBuffer;
-use quasar_dsp::binaural::{BinauralConfig, BinauralRenderer, ParametricBinauralRenderer};
-use quasar_dsp::early_reflections::EarlyReflectionDelayNode;
 use quasar_dsp::late_reverb::FdnReverbNode;
-use quasar_dsp::node_graph::AudioNode;
-use quasar_dsp::occlusion::AirAbsorptionOcclusionNode;
-use quasar_dsp::reflection_decoder::{ReflectionDecoder, TapTarget};
 use quasar_dsp::vbap::VbapPanner;
 
 const SR: f32 = 48_000.0;
@@ -47,22 +41,6 @@ impl Noise {
         for v in dst.iter_mut() {
             *v = self.next();
         }
-    }
-}
-
-fn coeffs(direct: [f32; 8], delay: f32, t60: Band8, late_db: f32, refl: Vec<EarlyReflectionCoeffs>) -> SpatialCoefficients {
-    SpatialCoefficients {
-        source_id: 0,
-        direct_gain: Band8::new(direct),
-        direct_delay_samples: delay,
-        direct_azimuth: 0.0,
-        direct_elevation: 0.0,
-        early_reflections: refl,
-        late_t60: t60,
-        late_gain_db: late_db,
-        early_late_split_secs: 0.0,
-        directivity_gain: quasar_core::bands::Band8::splat(1.0),
-        version: 0,
     }
 }
 
@@ -119,7 +97,7 @@ struct FdnSc {
 }
 impl FdnSc {
     fn new() -> Self {
-        let mut node = FdnReverbNode::new(1, SR);
+        let mut node = FdnReverbNode::new(SR);
         node.set_t60(&Band8::new([2.4, 2.2, 2.0, 1.8, 1.5, 1.2, 0.9, 0.6]));
         node.set_wet(0.7);
         node.set_pre_delay(0.004);
@@ -142,186 +120,7 @@ impl Scenario for FdnSc {
     }
 }
 
-// 2. Early reflection node (mono fold, 16 taps, stereo input).
-struct EarlySc {
-    node: EarlyReflectionDelayNode,
-    noise: Noise,
-    input: AudioBuffer,
-    out: AudioBuffer,
-    /// Taps never move (steady scene): exercises the constant-delay read.
-    steady: bool,
-}
-fn refl_set(b: usize, n: usize) -> Vec<EarlyReflectionCoeffs> {
-    (0..n)
-        .map(|i| EarlyReflectionCoeffs {
-            azimuth: (i as f32 * 0.7).sin() * 3.0,
-            elevation: (i as f32 * 0.3).sin() * 0.5,
-            delay_samples: 211.3 + 397.7 * i as f32 + 0.04 * b as f32 * (1.0 + 0.1 * i as f32),
-            gain: Band8::new([0.5, 0.5, 0.45, 0.4, 0.35, 0.3, 0.2, 0.1]).add(&Band8::splat(0.01 * i as f32)),
-        })
-        .collect()
-}
-impl EarlySc {
-    fn new() -> Self {
-        Self::with(false)
-    }
-    fn with(steady: bool) -> Self {
-        Self {
-            node: EarlyReflectionDelayNode::new(2, SR, 0.5, 16),
-            noise: Noise(0x9e37_79b9),
-            input: AudioBuffer::new(2, BLOCK as u16),
-            out: AudioBuffer::new(1, BLOCK as u16),
-            steady,
-        }
-    }
-}
-impl Scenario for EarlySc {
-    fn block(&mut self, b: usize) {
-        for c in 0..2u16 {
-            let mut tmp = [0.0f32; BLOCK];
-            self.noise.fill(&mut tmp);
-            self.input.channel_mut(c).copy_from_slice(&tmp);
-        }
-        self.node.update_reflections(&refl_set(if self.steady { 0 } else { b }, 16));
-        let p = coeffs([1.0; 8], 0.0, Band8::splat(1.0), -60.0, Vec::new());
-        self.node.process(&self.input, &mut self.out, &p);
-    }
-    fn capture(&self, out: &mut Vec<f32>) {
-        out.extend_from_slice(self.out.channel(0));
-    }
-}
-
-// 3. Reflection decoder (16 tap targets): speaker (VBAP 5.1) or HRTF.
-struct DecoderSc {
-    line: EarlyReflectionDelayNode,
-    dec: ReflectionDecoder,
-    panner: Option<VbapPanner>,
-    noise: Noise,
-    input: AudioBuffer,
-    out: AudioBuffer,
-    taps: usize,
-}
-impl DecoderSc {
-    fn new(hrtf: bool, taps: usize) -> Self {
-        let panner = if hrtf { None } else { Some(layout_5_1()) };
-        let ch = if hrtf { 2 } else { 6 };
-        Self {
-            line: EarlyReflectionDelayNode::new(1, SR, 0.5, 16),
-            dec: ReflectionDecoder::new(SR, hrtf),
-            panner,
-            noise: Noise(0xdead_beef),
-            input: AudioBuffer::new(1, BLOCK as u16),
-            out: AudioBuffer::new(ch, BLOCK as u16),
-            taps,
-        }
-    }
-}
-impl Scenario for DecoderSc {
-    fn block(&mut self, b: usize) {
-        let mut tmp = [0.0f32; BLOCK];
-        self.noise.fill(&mut tmp);
-        self.input.channel_mut(0).copy_from_slice(&tmp);
-        self.line.push_block(&self.input);
-        let mut targets = [TapTarget::default(); 16];
-        for (i, t) in targets.iter_mut().enumerate().take(self.taps) {
-            *t = TapTarget {
-                delay_samples: 311.7 + 411.3 * i as f32 + 0.05 * b as f32,
-                gains: [0.5, 0.48, 0.44, 0.4, 0.37, 0.35, 0.32, 0.3].map(|g| g / (1.0 + i as f32 * 0.3)),
-                azimuth: (i as f32 * 0.9 + 0.02 * b as f32).sin() * 3.0,
-                elevation: (i as f32 * 0.5).sin() * 0.6,
-            };
-        }
-        self.out.clear();
-        self.dec.render_add(&self.line, &targets[..self.taps], self.panner.as_ref(), &mut self.out, BLOCK);
-    }
-    fn capture(&self, out: &mut Vec<f32>) {
-        for c in 0..self.out.channels() {
-            out.extend_from_slice(self.out.channel(c));
-        }
-    }
-}
-
-// 4. One binaural renderer (one tap).
-struct BinauralSc {
-    r: ParametricBinauralRenderer,
-    noise: Noise,
-    input: Vec<f32>,
-    l: Vec<f32>,
-    rr: Vec<f32>,
-}
-impl BinauralSc {
-    fn new() -> Self {
-        Self {
-            r: ParametricBinauralRenderer::new(BinauralConfig::new(SR)),
-            noise: Noise(0x0bad_cafe),
-            input: vec![0.0; BLOCK],
-            l: vec![0.0; BLOCK],
-            rr: vec![0.0; BLOCK],
-        }
-    }
-}
-impl Scenario for BinauralSc {
-    fn block(&mut self, b: usize) {
-        self.noise.fill(&mut self.input);
-        self.l.iter_mut().for_each(|v| *v = 0.0);
-        self.rr.iter_mut().for_each(|v| *v = 0.0);
-        let az = ((b as f32) * 0.37).sin() * 2.5;
-        let el = ((b as f32) * 0.21).sin() * 0.7;
-        self.r.render_add(&self.input, az, el, &mut self.l, &mut self.rr);
-    }
-    fn capture(&self, out: &mut Vec<f32>) {
-        out.extend_from_slice(&self.l);
-        out.extend_from_slice(&self.rr);
-    }
-}
-
-// 5. Occlusion node: stereo, moving delay, all 8 sections live.
-struct OccSc {
-    node: AirAbsorptionOcclusionNode,
-    noise: Noise,
-    input: AudioBuffer,
-    out: AudioBuffer,
-    ch: u16,
-    /// Constant gains and delay (steady scene).
-    steady: bool,
-}
-impl OccSc {
-    fn new(ch: u16) -> Self {
-        Self::with(ch, false)
-    }
-    fn with(ch: u16, steady: bool) -> Self {
-        Self {
-            steady,
-            node: AirAbsorptionOcclusionNode::new(ch, SR, 1.0),
-            noise: Noise(0x7777_1234),
-            input: AudioBuffer::new(ch, BLOCK as u16),
-            out: AudioBuffer::new(ch, BLOCK as u16),
-            ch,
-        }
-    }
-}
-impl Scenario for OccSc {
-    fn block(&mut self, b: usize) {
-        for c in 0..self.ch {
-            let mut tmp = [0.0f32; BLOCK];
-            self.noise.fill(&mut tmp);
-            self.input.channel_mut(c).copy_from_slice(&tmp);
-        }
-        let b = if self.steady { 0 } else { b };
-        let k = 1.0 + 0.2 * ((b % 5) as f32);
-        let g = [0.9, 0.85, 0.7 / k, 0.5 / k, 0.4 / k, 0.25 / k, 0.15 / k, 0.08 / k];
-        let delay = 300.0 + 20.0 * ((b as f32) * 0.3).sin();
-        let p = coeffs(g, delay, Band8::splat(1.0), -60.0, Vec::new());
-        self.node.process(&self.input, &mut self.out, &p);
-    }
-    fn capture(&self, out: &mut Vec<f32>) {
-        for c in 0..self.ch {
-            out.extend_from_slice(self.out.channel(c));
-        }
-    }
-}
-
-// 6. VBAP: gains() for a moving source + the ramped decode of one block into every speaker.
+// 2. VBAP: gains() for a moving source + the ramped decode of one block into every speaker.
 struct VbapSc {
     panner: VbapPanner,
     noise: Noise,
@@ -412,26 +211,6 @@ fn golden_fdn() {
     check_golden("fdn", &mut FdnSc::new(), 14);
 }
 #[test]
-fn golden_early_reflections() {
-    check_golden("early", &mut EarlySc::new(), 10);
-}
-#[test]
-fn golden_reflection_decoder_speakers() {
-    check_golden("decoder_spk", &mut DecoderSc::new(false, 16), 8);
-}
-#[test]
-fn golden_reflection_decoder_hrtf() {
-    check_golden("decoder_hrtf", &mut DecoderSc::new(true, 6), 6);
-}
-#[test]
-fn golden_binaural() {
-    check_golden("binaural", &mut BinauralSc::new(), 10);
-}
-#[test]
-fn golden_occlusion() {
-    check_golden("occlusion", &mut OccSc::new(2), 12);
-}
-#[test]
 fn golden_vbap_planar() {
     check_golden("vbap_planar", &mut VbapSc::new(false), 10);
 }
@@ -477,14 +256,6 @@ fn report(name: &str, sc: &mut dyn Scenario, iters: usize, unit_div: usize, unit
 fn bench_all() {
     println!("--- #91 DSP bench (block = {BLOCK} samples @ {SR} Hz) ---");
     report("fdn_bus_6out", &mut FdnSc::new(), 4000, 1, "block");
-    report("early_reflections_16tap_mono", &mut EarlySc::new(), 3000, 16, "tap-block");
-    report("early_reflections_16tap_steady", &mut EarlySc::with(true), 3000, 16, "tap-block");
-    report("reflection_decoder_5.1_16tap", &mut DecoderSc::new(false, 16), 2000, 16, "tap-block");
-    report("reflection_decoder_hrtf_6tap", &mut DecoderSc::new(true, 6), 1000, 6, "tap-block");
-    report("binaural_1tap", &mut BinauralSc::new(), 4000, 1, "tap-block");
-    report("occlusion_1ch_8sec", &mut OccSc::new(1), 6000, 1, "ch-block");
-    report("occlusion_2ch_8sec", &mut OccSc::new(2), 4000, 2, "ch-block");
-    report("occlusion_2ch_8sec_steady", &mut OccSc::with(2, true), 4000, 2, "ch-block");
     report("vbap_planar_5.1_gains+decode", &mut VbapSc::new(false), 20000, 1, "block");
     report("vbap_hull_7.1.4_gains+decode", &mut VbapSc::new(true), 20000, 1, "block");
 
@@ -499,7 +270,7 @@ fn bench_all() {
         for _ in 0..7 {
             let t = Instant::now();
             for i in 0..iters {
-                p.gains(black_box((i % 628) as f32 * 0.01 - 3.14), black_box(0.2), &mut out);
+                p.gains(black_box((i % 628) as f32 * 0.01 - std::f32::consts::PI), black_box(0.2), &mut out);
             }
             best = best.min(t.elapsed().as_nanos() as f64 / iters as f64);
         }
@@ -513,7 +284,7 @@ fn bench_all() {
 #[test]
 #[ignore]
 fn decay_has_no_denormal_spike() {
-    let mut node = FdnReverbNode::new(1, SR);
+    let mut node = FdnReverbNode::new(SR);
     node.set_t60(&Band8::splat(0.4));
     node.set_wet(1.0);
     let mut noise = Noise(42);

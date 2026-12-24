@@ -77,7 +77,7 @@ impl BiquadFilter {
         let w0 = 2.0 * std::f32::consts::PI * cutoff_hz / sample_rate;
         let cos_w0 = w0.cos();
         let sin_w0 = w0.sin();
-        let q = 0.7071;
+        let q = std::f32::consts::FRAC_1_SQRT_2;
         let alpha = sin_w0 / (2.0 * q);
 
         let inv_a0 = 1.0 / (1.0 + alpha);

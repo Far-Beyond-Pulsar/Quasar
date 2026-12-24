@@ -1,8 +1,6 @@
 //! Shared distance-attenuation model.
 //!
-//! One definition of "how loud is a source at distance `d`" for every backend
-//! and sampling strategy (CPU ray tracer, baked probes, hybrid, GPU fallback),
-//! so switching strategy never changes the direct-path loudness.
+//! One definition of "how loud is a source at distance `d`".
 //!
 //! The curves follow the OpenAL distance models:
 //!

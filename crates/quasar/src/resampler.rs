@@ -1,8 +1,8 @@
 //! Band-limited polyphase windowed-sinc resampler (#76).
 //!
 //! Replaces 2-point linear interpolation (which loses high frequencies and aliases / images
-//! heavily) for bringing a source at its file rate to the device rate, on the source side, so the
-//! engine always receives device-rate buffers.
+//! heavily) for bringing a source at its file rate to the device rate, with no
+//! allocation while it runs.
 //!
 //! # Design
 //!
@@ -13,7 +13,7 @@
 //!   44.1 kHz material, 19.6 kHz at 48 kHz); the stop band starts at `min(rate) - fp`, i.e. exactly
 //!   where images of a tone at `fp` would start to fold back. The tap count is chosen from the
 //!   Kaiser formula for the requested stop-band attenuation (default 105 dB), e.g. ~40 taps for
-//!   44.1 -> 48 kHz and ~80 for 96 -> 48 kHz. Measured (see `tests/resampler_tests.rs`): passband
+//!   44.1 -> 48 kHz and ~80 for 96 -> 48 kHz. Measured (see `tests/resampler.rs`): passband
 //!   flat within 0.1 dB up to `fp`, image / alias products below -90 dB.
 //! * **Timeline.** Output frame `k` is the band-limited signal evaluated at input time
 //!   `t_k = k * step` (input frames, time 0 = the first input frame, silence before it), with
@@ -84,15 +84,35 @@ impl PolyphaseResampler {
     /// Resampler from `in_rate` to `out_rate` (Hz) for `channels` channels, with the default
     /// quality (105 dB stop band, 1024 phases). Allocates.
     pub fn new(channels: usize, in_rate: f64, out_rate: f64) -> Self {
-        Self::with_quality(channels, in_rate, out_rate, DEFAULT_STOPBAND_DB, DEFAULT_PHASES)
+        Self::with_quality(
+            channels,
+            in_rate,
+            out_rate,
+            DEFAULT_STOPBAND_DB,
+            DEFAULT_PHASES,
+        )
     }
 
     /// Like [`new`](Self::new) with an explicit stop-band attenuation (dB, 60..=140) and phase
     /// count (64..=4096).
-    pub fn with_quality(channels: usize, in_rate: f64, out_rate: f64, stopband_db: f64, phases: usize) -> Self {
+    pub fn with_quality(
+        channels: usize,
+        in_rate: f64,
+        out_rate: f64,
+        stopband_db: f64,
+        phases: usize,
+    ) -> Self {
         let channels = channels.max(1);
-        let in_rate = if in_rate.is_finite() && in_rate > 0.0 { in_rate } else { 48_000.0 };
-        let out_rate = if out_rate.is_finite() && out_rate > 0.0 { out_rate } else { 48_000.0 };
+        let in_rate = if in_rate.is_finite() && in_rate > 0.0 {
+            in_rate
+        } else {
+            48_000.0
+        };
+        let out_rate = if out_rate.is_finite() && out_rate > 0.0 {
+            out_rate
+        } else {
+            48_000.0
+        };
         let a = stopband_db.clamp(60.0, 140.0);
         let phases = phases.clamp(64, 4096);
 
@@ -104,7 +124,11 @@ impl PolyphaseResampler {
         let taps = (n_est + (n_est & 1)).clamp(16, 512);
         let half = taps / 2;
         let fc = 0.5 * (m / in_rate); // cycles per input sample
-        let beta = if a > 50.0 { 0.1102 * (a - 8.7) } else { 0.5842 * (a - 21.0).powf(0.4) + 0.07886 * (a - 21.0) };
+        let beta = if a > 50.0 {
+            0.1102 * (a - 8.7)
+        } else {
+            0.5842 * (a - 21.0).powf(0.4) + 0.07886 * (a - 21.0)
+        };
         let inv_i0_beta = 1.0 / bessel_i0(beta);
 
         let mut table = vec![0.0_f32; (phases + 1) * taps];
@@ -122,7 +146,11 @@ impl PolyphaseResampler {
                 } else {
                     0.0
                 };
-                let s = if x.abs() < 1e-12 { 2.0 * fc } else { (2.0 * PI * fc * x).sin() / (PI * x) };
+                let s = if x.abs() < 1e-12 {
+                    2.0 * fc
+                } else {
+                    (2.0 * PI * fc * x).sin() / (PI * x)
+                };
                 *v = s * w;
                 sum += *v;
             }
@@ -201,7 +229,11 @@ impl PolyphaseResampler {
     /// [`TRIM_SLEW_PER_SAMPLE`] per output sample, so the change is click-free. Positive values
     /// consume input faster (use it when the source ring is filling up).
     pub fn set_ratio_trim(&mut self, trim: f64) {
-        self.trim_target = if trim.is_finite() { trim.clamp(-MAX_RATIO_TRIM, MAX_RATIO_TRIM) } else { 0.0 };
+        self.trim_target = if trim.is_finite() {
+            trim.clamp(-MAX_RATIO_TRIM, MAX_RATIO_TRIM)
+        } else {
+            0.0
+        };
     }
 
     /// The trim currently applied (after slewing).
@@ -222,7 +254,10 @@ impl PolyphaseResampler {
     /// Whether the next output is an exact copy of an input frame (1:1, zero trim, on a frame).
     #[inline]
     fn exact_copy(&self) -> bool {
-        self.base_step == 1.0 && self.trim == 0.0 && self.trim_target == 0.0 && self.pos.fract() == 0.0
+        self.base_step == 1.0
+            && self.trim == 0.0
+            && self.trim_target == 0.0
+            && self.pos.fract() == 0.0
     }
 
     /// Input frames the caller must supply (on top of what the resampler already holds) so that
@@ -232,8 +267,13 @@ impl PolyphaseResampler {
         if out_frames == 0 {
             return 0;
         }
-        let last_pos = self.pos + (out_frames - 1) as f64 * self.step().max(self.base_step * (1.0 + self.trim_target));
-        let lookahead = if self.exact_copy() { 0 } else { self.half as i64 };
+        let last_pos = self.pos
+            + (out_frames - 1) as f64 * self.step().max(self.base_step * (1.0 + self.trim_target));
+        let lookahead = if self.exact_copy() {
+            0
+        } else {
+            self.half as i64
+        };
         let need_last = last_pos.floor() as i64 + lookahead; // inclusive absolute frame
         let have_last = self.h0 + self.len as i64 - 1;
         (need_last - have_last + 1).max(0) as usize
@@ -247,7 +287,10 @@ impl PolyphaseResampler {
     pub fn process(&mut self, input: &[&[f32]], output: &mut [&mut [f32]]) -> ResampleResult {
         let ch = self.channels.min(input.len()).min(output.len());
         if ch == 0 {
-            return ResampleResult { consumed: 0, produced: 0 };
+            return ResampleResult {
+                consumed: 0,
+                produced: 0,
+            };
         }
         let n_in = input.iter().take(ch).map(|s| s.len()).min().unwrap_or(0);
         let n_out = output.iter().take(ch).map(|s| s.len()).min().unwrap_or(0);
@@ -260,15 +303,18 @@ impl PolyphaseResampler {
                 let c = self.pos.floor();
                 let frac = self.pos - c;
                 let c = c as i64;
-                let exact = frac == 0.0 && self.base_step == 1.0 && self.trim == 0.0 && self.trim_target == 0.0;
+                let exact = frac == 0.0
+                    && self.base_step == 1.0
+                    && self.trim == 0.0
+                    && self.trim_target == 0.0;
                 let last_needed = if exact { c } else { c + self.half as i64 };
                 if last_needed >= self.h0 + self.len as i64 {
                     break;
                 }
                 if exact {
                     let idx = (c - self.h0) as usize;
-                    for k in 0..ch {
-                        output[k][produced] = self.hist[k * self.cap + idx];
+                    for (k, out) in output.iter_mut().enumerate().take(ch) {
+                        out[produced] = self.hist[k * self.cap + idx];
                     }
                 } else {
                     let start = (c - (self.half as i64 - 1) - self.h0) as usize;
@@ -277,16 +323,17 @@ impl PolyphaseResampler {
                     let a = (pf - p as f64) as f32;
                     let row0 = &self.table[p * taps..(p + 1) * taps];
                     let row1 = &self.table[(p + 1) * taps..(p + 2) * taps];
-                    for k in 0..ch {
+                    for (k, out) in output.iter_mut().enumerate().take(ch) {
                         let x = &self.hist[k * self.cap + start..k * self.cap + start + taps];
                         let (s0, s1) = dot2(row0, row1, x);
-                        output[k][produced] = s0 + (s1 - s0) * a;
+                        out[produced] = s0 + (s1 - s0) * a;
                     }
                 }
                 self.pos += self.step();
                 // Slew the trim toward its target, once per produced frame (chunking independent).
                 if self.trim != self.trim_target {
-                    let d = (self.trim_target - self.trim).clamp(-TRIM_SLEW_PER_SAMPLE, TRIM_SLEW_PER_SAMPLE);
+                    let d = (self.trim_target - self.trim)
+                        .clamp(-TRIM_SLEW_PER_SAMPLE, TRIM_SLEW_PER_SAMPLE);
                     self.trim += d;
                 }
                 produced += 1;
@@ -309,9 +356,9 @@ impl PolyphaseResampler {
             if take == 0 {
                 break; // history cannot grow (cannot happen with a sane window); never spin
             }
-            for k in 0..ch {
+            for (k, wave) in input.iter().enumerate().take(ch) {
                 let base = k * self.cap + self.len;
-                self.hist[base..base + take].copy_from_slice(&input[k][consumed..consumed + take]);
+                self.hist[base..base + take].copy_from_slice(&wave[consumed..consumed + take]);
             }
             self.len += take;
             consumed += take;

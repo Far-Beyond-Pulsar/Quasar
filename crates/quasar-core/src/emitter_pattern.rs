@@ -15,14 +15,11 @@
 //!     loses pattern control below its cut-off) and the rear floor is shallower there.
 //! * [`EmitterShape`]: the physical aperture, used to place the soft-occlusion probe points
 //!   (a point, a sphere, a disc or a line array instead of one fixed 0.35 m disc).
-//! * [`EmitterModel`]: pattern + shape (+ the cached diffuse-field gain) as stored on a
-//!   [`crate::scene_output::SceneOutputConfig`].
+//! * [`EmitterModel`]: pattern + shape (+ the cached diffuse-field gain).
 //!
-//! The engine evaluates the pattern per (listener, emitter) pair: on the direct path, on every
-//! early-reflection tap (each leaves the emitter in its own direction) and, as the diffuse-field
-//! average, on the reverb send. The backends receive an [`EmitterTrace`] so they can rank and
-//! prune image-source paths by the pattern and sample occlusion over the real aperture; they
-//! never apply the pattern to the returned gains (the engine does, once).
+//! A pattern is evaluated for each way a sound leaves the emitter: the direct path, every
+//! reflection (each leaves in its own direction) and, as the diffuse-field average, the reverb
+//! send.
 //!
 //! The horn, cone and first-order patterns are engineering approximations (smooth, monotone,
 //! documented numbers), not measurements; measured balloons are a separate feature (#148).
@@ -249,12 +246,11 @@ fn disc_offset(r: f32, fi: f32, n: f32, u: [f32; 3], w: [f32; 3]) -> [f32; 3] {
     ]
 }
 
-/// Pattern + shape of an emitter as stored on a scene output. Build with [`EmitterModel::new`]
+/// Pattern + shape of an emitter. Build with [`EmitterModel::new`]
 /// (it caches the diffuse-field gain, which costs a sphere integration).
 #[derive(Clone, Debug, PartialEq)]
 pub struct EmitterModel {
-    /// Explicit pattern. `None` = legacy: derived from `SceneOutputConfig::directivity`
-    /// (cardioid family) when an orientation is set, omni otherwise.
+    /// The pattern. `None` is omnidirectional.
     pub pattern: Option<EmitterPattern>,
     /// Physical aperture for the occlusion probes.
     pub shape: EmitterShape,
@@ -272,25 +268,6 @@ impl EmitterModel {
     pub fn new(pattern: Option<EmitterPattern>, shape: EmitterShape) -> Self {
         let diffuse_gain = pattern.as_ref().map_or(1.0, |p| p.diffuse_send_gain());
         Self { pattern, shape, diffuse_gain }
-    }
-}
-
-/// What a backend needs to know about an emitter: the pattern in its resolved form, the forward
-/// axis and the shape. `pattern` is `None` for an omnidirectional emitter.
-#[derive(Clone, Debug, PartialEq)]
-pub struct EmitterTrace {
-    pub pattern: Option<EmitterPattern>,
-    pub forward: [f32; 3],
-    pub shape: EmitterShape,
-}
-
-impl EmitterTrace {
-    /// Per-band pattern gain toward `dir` (all ones when omnidirectional).
-    pub fn band_gains(&self, dir: [f32; 3]) -> Band8 {
-        match &self.pattern {
-            Some(p) => p.band_gains(self.forward, dir),
-            None => Band8::splat(1.0),
-        }
     }
 }
 

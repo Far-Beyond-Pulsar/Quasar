@@ -33,8 +33,8 @@
 //! [`SpeakerCalibration::new`] allocates (delay lines); [`set_config`](SpeakerCalibration::set_config)
 //! and [`process`](SpeakerCalibration::process) never allocate, lock or panic.
 //!
-//! The engine runs it on the listener's physical speaker feeds after bass management and before
-//! the output conversion and the limiter (see `SpatialAudioEngine::set_listener_calibration`).
+//! It belongs on the physical speaker feeds, after bass management and before the output
+//! conversion and the limiter.
 
 use crate::audio_buffer::{AudioBuffer, MAX_AUDIO_CHANNELS};
 use crate::biquad::BiquadFilter;

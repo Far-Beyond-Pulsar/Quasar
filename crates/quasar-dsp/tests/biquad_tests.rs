@@ -1,4 +1,4 @@
-//! Biquad design tests for the constructors added for the binaural and LFE paths.
+//! Biquad design tests for the shelf, peaking and Butterworth constructors.
 
 use quasar_dsp::biquad::BiquadFilter;
 use std::f32::consts::PI;

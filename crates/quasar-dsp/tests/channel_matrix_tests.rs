@@ -3,7 +3,7 @@
 
 use quasar_dsp::audio_buffer::AudioBuffer;
 use quasar_dsp::channel_matrix::{downmix_gains, layout_channel_count, ChannelMatrix, MatrixError, BS775_K};
-use quasar_dsp::master_decoder::SpeakerLayout;
+use quasar_dsp::layout::SpeakerLayout;
 
 const SR: f32 = 48_000.0;
 const BLOCK: usize = 256;
@@ -20,7 +20,7 @@ fn bs775_five_one_to_stereo_coefficients() {
     assert_eq!(g.len(), 2 * 6);
     assert_eq!(row(&g, 6, 0), &[1.0, 0.0, K, 0.0, K, 0.0]);
     assert_eq!(row(&g, 6, 1), &[0.0, 1.0, K, 0.0, 0.0, K]);
-    assert!((BS775_K - 0.707_106_78).abs() < 1e-7);
+    assert!((BS775_K - std::f32::consts::FRAC_1_SQRT_2).abs() < 1e-7);
 }
 
 #[test]

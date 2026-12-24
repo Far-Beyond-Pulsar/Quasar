@@ -1,7 +1,6 @@
 //! Source directivity (#74): radiation patterns and the geometry they need.
 //!
-//! [`SceneOutputConfig::directivity`](crate::scene_output::SceneOutputConfig) `d` in `0..=1` and
-//! [`orientation`](crate::scene_output::SceneOutputConfig) select a first-order ("cardioid family")
+//! A directivity `d` in `0..=1` and an orientation select a first-order ("cardioid family")
 //! pattern. With `theta` the angle between the emitter's orientation and the direction from the
 //! emitter to wherever the sound goes (the listener for the direct path, the first reflection
 //! point for a reflection):
@@ -20,10 +19,8 @@
 //!   (narrower), so the cone is tighter at 8 kHz than at 125 Hz while the rear is never LOUDER at
 //!   higher bands.
 //!
-//! The pattern is applied on the compute side per (listener, emitter) pair: to the direct path
-//! (`SpatialCoefficients::directivity_gain`), to every early reflection tap (each one leaves the
-//! emitter in its own direction, see [`first_order_bounce_point`]) and, as a diffuse-field average
-//! ([`diffuse_send_gain`]), to the reverb send.
+//! It applies to the direct path, to every reflection (each one leaves the emitter in its own
+//! direction) and, as a diffuse-field average ([`diffuse_send_gain`]), to the reverb send.
 
 use crate::bands::Band8;
 
@@ -90,36 +87,6 @@ pub fn emission_cos(orientation: Option<[f32; 3]>, from: [f32; 3], to: [f32; 3])
     let o = normalize(orientation?)?;
     let u = normalize([to[0] - from[0], to[1] - from[1], to[2] - from[2]])?;
     Some((o[0] * u[0] + o[1] * u[1] + o[2] * u[2]).clamp(-1.0, 1.0))
-}
-
-/// Where a first-order specular reflection touched the wall, from what a backend reports.
-///
-/// `emitter` / `listener`: world positions. `arrival_dir`: unit vector from the listener toward
-/// the reflection point (`EarlyReflection::direction`). `total_path`: the emitter -> point ->
-/// listener path length in metres. With `P = L + r * dir`, `|E - P| + r = total_path` gives
-/// `r = (T^2 - |v|^2) / (2 (T - v . dir))` for `v = E - L`: exact for one bounce. For higher
-/// orders (`direction` points at the LAST bounce) the result is the last bounce point, which only
-/// approximates the departure direction from the emitter. `None` for degenerate input.
-pub fn first_order_bounce_point(
-    emitter: [f32; 3],
-    listener: [f32; 3],
-    arrival_dir: [f32; 3],
-    total_path: f32,
-) -> Option<[f32; 3]> {
-    let d = normalize(arrival_dir)?;
-    let v = [emitter[0] - listener[0], emitter[1] - listener[1], emitter[2] - listener[2]];
-    let v2 = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
-    let vd = v[0] * d[0] + v[1] * d[1] + v[2] * d[2];
-    let t = total_path;
-    let denom = 2.0 * (t - vd);
-    if !(t.is_finite() && denom > 1e-6) {
-        return None;
-    }
-    let r = (t * t - v2) / denom;
-    if !(r.is_finite() && r > 0.0) {
-        return None;
-    }
-    Some([listener[0] + r * d[0], listener[1] + r * d[1], listener[2] + r * d[2]])
 }
 
 fn normalize(v: [f32; 3]) -> Option<[f32; 3]> {

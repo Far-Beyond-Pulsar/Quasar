@@ -2,7 +2,7 @@
 
 use quasar_core::bands::Band8;
 use quasar_core::emitter_pattern::{
-    EmitterModel, EmitterPattern, EmitterShape, EmitterTrace, HORN_COVERAGE_WIDENING, LEGACY_RADIUS,
+    EmitterModel, EmitterPattern, EmitterShape, HORN_COVERAGE_WIDENING, LEGACY_RADIUS,
 };
 use quasar_core::source_directivity::{diffuse_send_gain, emission_cos, pattern_band_gains};
 
@@ -180,14 +180,6 @@ fn emitter_model_caches_the_diffuse_gain() {
     assert!((m.diffuse_gain - EmitterPattern::horn(60.0, 40.0).diffuse_send_gain()).abs() < 1e-7);
     let d = EmitterModel::default();
     assert_eq!((d.diffuse_gain, d.pattern.is_none()), (1.0, true));
-}
-
-#[test]
-fn emitter_trace_is_all_ones_without_a_pattern() {
-    let t = EmitterTrace { pattern: None, forward: FWD, shape: EmitterShape::Default };
-    assert_eq!(t.band_gains(dir_at(120.0, 10.0)), Band8::splat(1.0));
-    let t = EmitterTrace { pattern: Some(EmitterPattern::horn(60.0, 40.0)), forward: FWD, shape: EmitterShape::Default };
-    assert!(t.band_gains(dir_at(180.0, 0.0)).0[5] < 0.1);
 }
 
 fn frame() -> ([f32; 3], [f32; 3], [f32; 3]) {

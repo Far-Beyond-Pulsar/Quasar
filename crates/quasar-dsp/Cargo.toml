@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-description = "Quasar zero-alloc audio DSP graph for spatial audio rendering"
+description = "Quasar signal processing: panning, routing, reverberation, output safety and speaker setup, with no allocation while it runs"
 
 [lib]
 

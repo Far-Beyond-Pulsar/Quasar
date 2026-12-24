@@ -1,7 +1,6 @@
 //! Zero-alloc patch-bay mixer with click-free (ramped) edits.
 //!
-//! The patch bay is the only place audio enters the scene mix. Each scene
-//! output owns an explicit list of taps (`PatchEntry`); its audible content is
+//! Each output owns an explicit list of taps (`PatchEntry`); its audible content is
 //! the sum over those taps of `source[source_idx].channel[channel] × gain`.
 //!
 //! # Ramped edits (#73)
@@ -18,10 +17,6 @@
 //!
 //! The largest per-sample gain step is `|Δgain| / ramp_samples`. Before the first block has been
 //! rendered there is nothing to click against, so edits take effect immediately.
-//!
-//! This node deliberately does **not** implement the [`crate::node_graph::AudioNode`]
-//! trait: it has many inputs (one buffer per loaded source, each with its own
-//! channel count) and many outputs (one mono buffer per scene output).
 //!
 //! All memory is allocated at construction / config time (every bus reserves
 //! [`MAX_PULLS_PER_OUTPUT`] taps, the bay [`MAX_BAY_OUTPUTS`] buses). The structural edit methods
@@ -299,7 +294,7 @@ impl PatchBayNode {
     /// Mix all taps into the output busses. ZERO ALLOCATION.
     ///
     /// `sources`: one buffer per Source (each with its own channel count).
-    /// `outputs`: one MONO buffer per SceneOutput (already sized `num_outputs`).
+    /// `outputs`: one MONO buffer per output (already sized `num_outputs`).
     ///
     /// Each output is cleared to zero, then every tap accumulates
     /// `sources[source_idx].channel[channel][i] × gain(i)` where `gain(i)` follows the tap's

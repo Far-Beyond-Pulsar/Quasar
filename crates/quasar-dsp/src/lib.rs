@@ -1,40 +1,29 @@
+//! Quasar's signal processing: panning, routing, reverberation, output safety, speaker setup.
+//! Nothing here allocates, locks or waits once it is made.
+
 pub mod audio_buffer;
-pub mod dbap;
 pub mod bass_management;
+pub mod biquad;
 pub mod channel_matrix;
 pub mod channel_order;
-pub mod biquad;
-pub mod binaural;
-pub mod crossfader;
+pub mod dbap;
 pub mod fractional_delay;
-pub mod limiter;
-pub mod node_graph;
-pub mod directivity;
-pub mod occlusion;
-pub mod early_reflections;
-pub mod reflection_decoder;
 pub mod late_reverb;
-pub mod master_decoder;
+pub mod layout;
+pub mod limiter;
 pub mod patch_bay;
 pub mod speaker_calibration;
 pub mod vbap;
 
 pub use audio_buffer::*;
-pub use dbap::*;
 pub use bass_management::*;
 pub use channel_matrix::*;
 pub use channel_order::*;
-pub use binaural::*;
-pub use crossfader::*;
+pub use dbap::*;
 pub use fractional_delay::*;
-pub use limiter::*;
-pub use node_graph::*;
-pub use directivity::*;
-pub use occlusion::*;
-pub use early_reflections::*;
-pub use reflection_decoder::*;
 pub use late_reverb::*;
-pub use master_decoder::*;
+pub use layout::*;
+pub use limiter::*;
 pub use patch_bay::*;
 pub use speaker_calibration::*;
 pub use vbap::*;
