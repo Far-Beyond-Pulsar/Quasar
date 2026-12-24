@@ -29,7 +29,8 @@ pub(crate) struct Reel {
     /// Frames of the sound to a frame of the mix, at the last block's end.
     step: f64,
     begun: bool,
-    /// A stream that had nothing to give where it was heard: it waits there.
+    /// A stream that has nothing to give next where it is heard: it waits
+    /// there.
     dry: bool,
 }
 
@@ -153,11 +154,29 @@ impl Reel {
             }
             return None;
         }
-        self.dry = false;
         self.begun = true;
         self.step = f64::from(pitch);
         self.position = end;
+        self.dry = !self.at_end() && !self.has_next();
         Some(turn)
+    }
+
+    /// Whether another block like the last can be played now.
+    fn has_next(&self) -> bool {
+        match &self.sound {
+            // Two frames more than it plays, for the interpolation.
+            Sound::Stream(stream) => {
+                let to = self.position + BLOCK as f64 * self.step + 2.0;
+                stream.holds(to.ceil() as u64)
+            }
+            Sound::Clip(_) | Sound::Silence(_) => true,
+        }
+    }
+
+    /// Whether the block [`play`](Self::play) gave last is the last one there
+    /// is for now: it is to fade out, or the sound stops with a click.
+    pub(crate) fn runs_dry(&self) -> bool {
+        self.dry
     }
 
     /// One channel of the block `turn`, which [`play`](Self::play) gave last.

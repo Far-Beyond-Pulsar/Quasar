@@ -493,19 +493,26 @@ impl Voice {
                             *l = 0.5 * (*l + r);
                         }
                     }
-                    (!is_stereo || self.start.mono, reel.at_end())
+                    (
+                        !is_stereo || self.start.mono,
+                        reel.at_end(),
+                        reel.runs_dry(),
+                    )
                 }),
             Source::Feed(tap) => feed.filter(|feed| feed.has_played()).map(|feed| {
                 tap.hear(feed, [&mut *left, &mut *right], &mut scratch.tapped);
-                (tap.is_mono(), feed.ends())
+                (tap.is_mono(), feed.ends(), feed.runs_dry())
             }),
         };
-        let Some((is_mono, ends)) = played else {
+        let Some((is_mono, ends, runs_dry)) = played else {
             if self.begun {
                 self.now = Moment { heard: 0.0, ..to };
             }
             return Step::Unheard;
         };
+        if runs_dry {
+            to.heard = 0.0;
+        }
         let ramp = |start: f32, end: f32| {
             let slope = (end - start) / BLOCK as f32;
             move |frame: usize| start + slope * frame as f32
