@@ -75,7 +75,7 @@ pub use decode::{Overview, SoundInfo, SoundReader};
 pub use desk::{Bus, BusControl, Change, Compressor, Desk, Duck, Mix, MixControl, Range, Tone};
 pub use feed::Feed;
 pub use loudness::{Loudness, Reading};
-pub use mixer::{Mixer, MixerHandle, MixerStats};
+pub use mixer::{Batch, Mixer, MixerHandle, MixerStats};
 pub use output::Output;
 pub use quasar_core::spsc::SpscConsumer;
 pub use reel::Sound;
