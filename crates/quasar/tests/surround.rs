@@ -84,20 +84,22 @@ fn a_sound_comes_from_the_speaker_it_is_at() {
         (90.0, 0.0, 7),
     ];
     let above = [
-        (-45.0, 45.0, 8),
-        (45.0, 45.0, 9),
-        (-135.0, 45.0, 10),
-        (135.0, 45.0, 11),
+        (-100.0, 0.0, 6),
+        (100.0, 0.0, 7),
+        (-30.0, 60.0, 8),
+        (30.0, 60.0, 9),
+        (-150.0, 60.0, 10),
+        (150.0, 60.0, 11),
         (-60.0, 0.0, 12),
         (60.0, 0.0, 13),
-        (-90.0, 45.0, 14),
-        (90.0, 45.0, 15),
+        (-90.0, 73.9, 14),
+        (90.0, 73.9, 15),
     ];
     let below = [
-        (-45.0, -45.0, 16),
-        (45.0, -45.0, 17),
-        (-135.0, -45.0, 18),
-        (135.0, -45.0, 19),
+        (-30.0, -60.0, 16),
+        (30.0, -60.0, 17),
+        (-150.0, -60.0, 18),
+        (150.0, -60.0, 19),
     ];
     let four = [
         (-45.0, 0.0, 0),
@@ -112,8 +114,8 @@ fn a_sound_comes_from_the_speaker_it_is_at() {
             [&front[..], &[(-110.0, 0.0, 4), (110.0, 0.0, 5)]].concat(),
         ),
         (Eight, [&front[..], &back].concat()),
-        (Sixteen, [&front[..], &back, &above].concat()),
-        (Twenty, [&front[..], &back, &above, &below].concat()),
+        (Sixteen, [&front[..], &back[..2], &above].concat()),
+        (Twenty, [&front[..], &back[..2], &above, &below].concat()),
     ];
     for (surround, speakers) in speakers {
         let (mut mixer, handle) = mixer(surround);

@@ -45,20 +45,33 @@ const SURROUND71_POSITIONS: [[f32; 3]; 8] = [
     [ 1.0, 0.0, 0.0],         // SR (+90°)
 ];
 
-/// What 9.1.6 has after the eight of 7.1, and four below after those.
-const ABOVE_AND_BELOW: [[f32; 3]; 12] = [
-    [-0.5, 0.707, -0.5],      // TFL (-45°, 45° up)
-    [ 0.5, 0.707, -0.5],      // TFR
-    [-0.5, 0.707, 0.5],       // TBL (-135°, 45° up)
-    [ 0.5, 0.707, 0.5],       // TBR
+/// 9.1.6, and four below after those: the eight of 7.1, those above in front
+/// and in the back, the wides, those above at the sides, and those below. The
+/// ones Windows has a name for are where it says it plays them
+/// (`ISpatialAudioClient::GetStaticObjectPosition`), so that a sound between
+/// them comes from where it would put one there itself. The wides and the
+/// overhead sides are where home cinemas have them.
+const SURROUND9164_POSITIONS: [[f32; 3]; 20] = [
+    [-0.5, 0.0, -0.866],      // FL (-30°)
+    [ 0.5, 0.0, -0.866],      // FR (+30°)
+    [ 0.0, 0.0, -1.0],        // C
+    [ 0.0, 0.0, -1.0],        // LFE (position unused)
+    [-0.5, 0.0, 0.866],       // BL (-150°)
+    [ 0.5, 0.0, 0.866],       // BR (+150°)
+    [-0.985, 0.0, 0.174],     // SL (-100°)
+    [ 0.985, 0.0, 0.174],     // SR (+100°)
+    [-0.25, 0.866, -0.433],   // TFL (-30°, 60° up)
+    [ 0.25, 0.866, -0.433],   // TFR
+    [-0.25, 0.866, 0.433],    // TBL (-150°, 60° up)
+    [ 0.25, 0.866, 0.433],    // TBR
     [-0.866, 0.0, -0.5],      // WL (-60°)
     [ 0.866, 0.0, -0.5],      // WR (+60°)
-    [-0.707, 0.707, 0.0],     // TML (-90°, 45° up)
-    [ 0.707, 0.707, 0.0],     // TMR
-    [-0.5, -0.707, -0.5],     // BFL (-45°, 45° down)
-    [ 0.5, -0.707, -0.5],     // BFR
-    [-0.5, -0.707, 0.5],      // BBL (-135°, 45° down)
-    [ 0.5, -0.707, 0.5],      // BBR
+    [-0.277, 0.961, 0.0],     // TML (-90°, 74° up: above, between TFL and TBL)
+    [ 0.277, 0.961, 0.0],     // TMR
+    [-0.25, -0.866, -0.433],  // BFL (-30°, 60° down)
+    [ 0.25, -0.866, -0.433],  // BFR
+    [-0.25, -0.866, 0.433],   // BBL (-150°, 60° down)
+    [ 0.25, -0.866, 0.433],   // BBR
 ];
 
 const QUAD_POSITIONS: [[f32; 3]; 4] = [
@@ -77,8 +90,8 @@ pub fn layout_positions(layout: &SpeakerLayout) -> Vec<[f32; 3]> {
         SpeakerLayout::Stereo => STEREO_POSITIONS.to_vec(),
         SpeakerLayout::Surround51 => SURROUND51_POSITIONS.to_vec(),
         SpeakerLayout::Surround71 => SURROUND71_POSITIONS.to_vec(),
-        SpeakerLayout::Surround916 => [&SURROUND71_POSITIONS[..], &ABOVE_AND_BELOW[..8]].concat(),
-        SpeakerLayout::Surround9164 => [&SURROUND71_POSITIONS[..], &ABOVE_AND_BELOW].concat(),
+        SpeakerLayout::Surround916 => SURROUND9164_POSITIONS[..16].to_vec(),
+        SpeakerLayout::Surround9164 => SURROUND9164_POSITIONS.to_vec(),
         SpeakerLayout::Quad => QUAD_POSITIONS.to_vec(),
         SpeakerLayout::Custom { positions } => positions.clone(),
     }
