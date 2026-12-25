@@ -82,8 +82,8 @@ fn horn_rear_is_at_least_20_db_down_at_1khz_and_above_and_monotone_in_angle() {
     let p = EmitterPattern::horn(60.0, 40.0);
     for az in [150.0_f32, 180.0] {
         let g = p.band_gains(FWD, dir_at(az, 0.0));
-        for b in 4..8 {
-            assert!(db(g.0[b]) <= -20.0, "az {az} band {b}: {} dB", db(g.0[b]));
+        for (b, &gain) in g.0.iter().enumerate().skip(4) {
+            assert!(db(gain) <= -20.0, "az {az} band {b}: {} dB", db(gain));
         }
     }
     // Monotone non-increasing with the off-axis angle in every band.

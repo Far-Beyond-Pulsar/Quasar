@@ -416,7 +416,7 @@ mod tests {
             let (mut a, r) = (mk(), mk());
             m.process(&mut a);
             assert_eq!(a.channel(1), r.channel(1), "large speaker must be untouched");
-            assert_eq!(a.channel(2).iter().zip(r.channel(2)).filter(|(x, y)| x != y).count() > 0, true);
+            assert!(a.channel(2).iter().zip(r.channel(2)).filter(|(x, y)| x != y).count() > 0);
         }
     }
 

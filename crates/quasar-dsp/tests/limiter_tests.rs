@@ -27,8 +27,8 @@ fn run(stage: &mut OutputSafety, signal: &[Vec<f32>], block: usize) -> Vec<Vec<f
             b.channel_mut(c as u16).copy_from_slice(&ch[pos..pos + len]);
         }
         stage.process(&mut b);
-        for c in 0..signal.len() {
-            out[c].extend_from_slice(b.channel(c as u16));
+        for (c, to) in out.iter_mut().enumerate() {
+            to.extend_from_slice(b.channel(c as u16));
         }
         pos += len;
     }
@@ -48,8 +48,8 @@ fn output_never_exceeds_the_ceiling_for_an_overdriven_mix() {
         let n = 48_000;
         let mut l = sine(n, 220.0, 2.0);
         let r: Vec<f32> = sine(n, 3_100.0, 1.0).iter().zip(&l).map(|(a, b)| a + 0.5 * b).collect();
-        for i in 10_000..10_200 {
-            l[i] += 6.0; // a violent burst
+        for v in &mut l[10_000..10_200] {
+            *v += 6.0; // a violent burst
         }
         let out = run(&mut stage, &[l, r], 256);
         let peak = out.iter().flatten().fold(0.0f32, |m, v| m.max(v.abs()));
@@ -71,7 +71,7 @@ fn ceiling_and_headroom_are_configurable() {
     // Headroom: a -6 dB pre-gain brings a full-scale-ish 0.9 sine under the -1 dBFS ceiling untouched.
     let mut stage = OutputSafety::new(SR, OutputSafetyConfig { headroom_db: -6.0, ..cfg(0.0) });
     let input = sine(4800, 440.0, 0.9);
-    let out = run(&mut stage, &[input.clone()], 256);
+    let out = run(&mut stage, std::slice::from_ref(&input), 256);
     let expect: Vec<f32> = input.iter().map(|v| v * db(-6.0)).collect();
     assert_eq!(out[0], expect);
     assert_eq!(stage.meter().limited_samples(), 0);
@@ -86,9 +86,7 @@ fn nan_and_inf_input_become_silence_and_count_as_errors() {
         l[500] = f32::NAN;
         l[501] = f32::INFINITY;
         r[900] = f32::NEG_INFINITY;
-        for i in 1000..1100 {
-            r[i] = f32::NAN; // a NaN run (e.g. a broken filter)
-        }
+        r[1000..1100].fill(f32::NAN); // a NaN run (e.g. a broken filter)
         let out = run(&mut stage, &[l.clone(), r.clone()], 200);
         for ch in &out {
             assert!(ch.iter().all(|v| v.is_finite()), "NaN / inf leaked to the output");

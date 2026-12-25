@@ -79,7 +79,7 @@ fn is_prime(n: usize) -> bool {
     }
     let mut d = 3;
     while d * d <= n {
-        if n % d == 0 {
+        if n.is_multiple_of(d) {
             return false;
         }
         d += 2;
@@ -395,7 +395,7 @@ impl FdnReverbNode {
                 let (mut sl, mut sh) = (self.low_state[i], self.high_state[i]);
                 let fi = &mut self.f[i * self.chunk..i * self.chunk + c];
                 let mut idx = self.pos[i];
-                for j in 0..c {
+                for (j, to) in fi.iter_mut().enumerate() {
                     let t = (j0 + j + 1) as f32 * inv_n;
                     let gm = g0[0] + (g1[0] - g0[0]) * t;
                     let gl = g0[1] + (g1[1] - g0[1]) * t;
@@ -410,7 +410,7 @@ impl FdnReverbNode {
                     sl = (gl * lk - 1.0) * li * u - a_lo * y1;
                     let y2 = (gh + hk) * hi * y1 + sh;
                     sh = (hk - gh) * hi * y1 - a_hi * y2;
-                    fi[j] = if y2.abs() < 1e-24 { 0.0 } else { y2 };
+                    *to = if y2.abs() < 1e-24 { 0.0 } else { y2 };
                 }
                 self.low_state[i] = sl;
                 self.high_state[i] = sh;

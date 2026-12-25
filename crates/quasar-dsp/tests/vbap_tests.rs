@@ -53,7 +53,10 @@ fn named(l: SpeakerLayout) -> (Vec<[f32; 3]>, Vec<usize>) {
     (layout_positions(&l), layout_lfe(&l).to_vec())
 }
 
-fn all_layouts() -> Vec<(&'static str, Vec<[f32; 3]>, Vec<usize>)> {
+/// Name, speaker positions and LFE slots.
+type NamedLayout = (&'static str, Vec<[f32; 3]>, Vec<usize>);
+
+fn all_layouts() -> Vec<NamedLayout> {
     let mut v = Vec::new();
     for (n, l) in [
         ("stereo", SpeakerLayout::Stereo),

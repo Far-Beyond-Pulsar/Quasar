@@ -233,8 +233,8 @@ fn worst_case_signals() -> Vec<(&'static str, Vec<f32>)> {
     v.push(("++-- train x 1.2", (0..n).map(|i| if (i / 2) % 2 == 0 { 1.2 } else { -1.2 }).collect()));
     // A burst that appears suddenly (limiter must react before it).
     let mut burst = sine(0.25, std::f64::consts::FRAC_PI_4, 0.1);
-    for i in 12_000..12_400 {
-        burst[i] = (1.8 * (2.0 * std::f64::consts::PI * 0.25 * i as f64 + std::f64::consts::FRAC_PI_4).sin()) as f32;
+    for (i, to) in (12_000..).zip(&mut burst[12_000..12_400]) {
+        *to = (1.8 * (2.0 * std::f64::consts::PI * 0.25 * i as f64 + std::f64::consts::FRAC_PI_4).sin()) as f32;
     }
     v.push(("sudden fs/4 burst", burst));
     v
@@ -336,7 +336,7 @@ fn dither_linearises_quantisation_of_a_sub_lsb_dc() {
     let lsb = 2f64.powi(-15);
     let dc = (0.3 * lsb) as f32;
     let x = vec![dc; 200_000];
-    let quant = |v: f32| ((v as f64 / lsb).round() * lsb) as f64;
+    let quant = |v: f32| (v as f64 / lsb).round() * lsb;
     let plain: f64 = x.iter().map(|&v| quant(v)).sum::<f64>() / x.len() as f64;
     let mut st = OutputSafety::new(SR, OutputSafetyConfig { dither_bits: 16, ..OutputSafetyConfig::default() });
     let y = run(&mut st, &x, 256);

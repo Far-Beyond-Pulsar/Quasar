@@ -73,12 +73,12 @@ fn rt60_schroeder(h: &[f32], fs: f32, span: f32) -> f32 {
     // Least squares of db[i] on time.
     let n = (hi - lo + 1) as f64;
     let (mut sx, mut sy, mut sxx, mut sxy) = (0.0, 0.0, 0.0, 0.0);
-    for i in lo..=hi {
+    for (i, &level) in db.iter().enumerate().take(hi + 1).skip(lo) {
         let t = i as f64 / fs as f64;
         sx += t;
-        sy += db[i];
+        sy += level;
         sxx += t * t;
-        sxy += t * db[i];
+        sxy += t * level;
     }
     let slope = (n * sxy - sx * sy) / (n * sxx - sx * sx); // dB per second (negative)
     (-60.0 / slope) as f32
@@ -152,10 +152,10 @@ fn t60_changes_are_smoothed_per_sample() {
         let ch = out.channel(0);
         for (i, &v) in ch.iter().enumerate() {
             let step = (v - last).abs();
-            if b >= 100 && b < 200 {
+            if (100..200).contains(&b) {
                 max_before = max_before.max(step);
             }
-            if b >= 200 && b < 203 && i < BLOCK {
+            if (200..203).contains(&b) && i < BLOCK {
                 max_at_change = max_at_change.max(step);
             }
             last = v;

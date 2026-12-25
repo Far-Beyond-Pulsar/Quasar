@@ -192,7 +192,7 @@ fn check_golden(name: &str, sc: &mut dyn Scenario, blocks: usize) {
         return;
     }
     let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("missing golden {path:?}: {e}"));
-    let want: Vec<f32> = bytes.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
+    let want: Vec<f32> = bytes.as_chunks::<4>().0.iter().map(|c| f32::from_le_bytes(*c)).collect();
     assert_eq!(got.len(), want.len(), "{name}: length");
     let peak = want.iter().fold(0.0f32, |m, v| m.max(v.abs()));
     assert!(peak > 1e-4, "{name}: golden signal is silent");

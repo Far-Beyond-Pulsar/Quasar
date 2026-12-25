@@ -197,15 +197,14 @@ impl DbapPanner {
                 out[slot] = v2;
             }
         }
-        if !(sum > 0.0) || !sum.is_finite() {
+        if !sum.is_finite() || sum <= 0.0 {
             for g in out.iter_mut().take(n) {
                 *g = 0.0;
             }
             return;
         }
         let inv = 1.0 / sum;
-        for k in 0..self.slots.len() {
-            let slot = self.slots[k];
+        for &slot in &self.slots {
             if slot < n {
                 out[slot] = (out[slot] * inv).sqrt();
             }
