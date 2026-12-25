@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use crate::live::{Live, Playing};
 use crate::stream::StreamReader;
 use crate::{BLOCK, Clip, RATE, VoiceControl};
 
@@ -10,9 +11,18 @@ use crate::{BLOCK, Clip, RATE, VoiceControl};
 pub enum Sound {
     Clip(Arc<Clip>),
     Stream(StreamReader),
+    /// Made as it is heard ([`Sound::live`]).
+    Live(Box<Playing>),
     /// Nothing, for as long as a sound of this many frames takes: a session
     /// with no device keeps time without decoding anything.
     Silence(u64),
+}
+
+impl Sound {
+    /// What `source` makes.
+    pub fn live(source: impl Live + 'static) -> Self {
+        Self::Live(Box::new(Playing::new(Box::new(source))))
+    }
 }
 
 /// The most frames of a sound one block reads: the fastest pitch, and one
@@ -122,7 +132,10 @@ impl Reel {
     /// `pitch` if it goes by itself. Asked before any voice has played its part
     /// of that.
     pub(crate) fn is_due(&mut self, pitch: f32) -> bool {
-        self.pace = pitch;
+        self.pace = match self.sound {
+            Sound::Live(_) => 1.0,
+            _ => pitch,
+        };
         if let Some(leader) = self.leader.as_deref() {
             let Leader {
                 control, at, from, ..
@@ -154,7 +167,7 @@ impl Reel {
         match &self.sound {
             Sound::Clip(clip) => clip.channels(),
             Sound::Stream(stream) => stream.channels(),
-            Sound::Silence(_) => 1,
+            Sound::Live(_) | Sound::Silence(_) => 1,
         }
     }
 
@@ -163,6 +176,7 @@ impl Reel {
         match &self.sound {
             Sound::Clip(clip) => Some(clip.frames() as u64),
             Sound::Stream(stream) => stream.length(),
+            Sound::Live(_) => None,
             Sound::Silence(frames) => Some(*frames),
         }
     }
@@ -192,8 +206,10 @@ impl Reel {
     /// Go on for a block that nobody hears.
     pub(crate) fn pass(&mut self) {
         let (end, _) = self.ahead();
-        if let Sound::Stream(stream) = &mut self.sound {
-            stream.suspend();
+        match &mut self.sound {
+            Sound::Stream(stream) => stream.suspend(),
+            Sound::Live(live) => live.pass(),
+            Sound::Clip(_) | Sound::Silence(_) => {}
         }
         self.dry = false;
         self.begun = true;
@@ -209,6 +225,16 @@ impl Reel {
         if matches!(self.sound, Sound::Silence(_)) {
             self.pass();
             return None;
+        }
+        if let Sound::Live(live) = &mut self.sound {
+            live.fill();
+            self.begun = true;
+            self.position += BLOCK as f64;
+            return Some(Turn {
+                first: self.position as i64,
+                count: BLOCK,
+                path: None,
+            });
         }
         let (end, bend) = self.ahead();
         let whole = self.position.floor();
@@ -259,7 +285,7 @@ impl Reel {
                 let to = self.position + BLOCK as f64 * self.step + 2.0;
                 stream.holds(to.ceil() as u64)
             }
-            Sound::Clip(_) | Sound::Silence(_) => true,
+            Sound::Clip(_) | Sound::Live(_) | Sound::Silence(_) => true,
         }
     }
 
@@ -277,6 +303,10 @@ impl Reel {
         out: &mut [f32; BLOCK],
         scratch: &mut [f32; READ],
     ) {
+        if let Sound::Live(live) = &self.sound {
+            *out = live.block;
+            return;
+        }
         let read = |out: &mut [f32]| {
             // A loop comes round to its end, but not before its start.
             let first = turn.first.max(self.first as i64);
@@ -286,7 +316,7 @@ impl Reel {
             match &self.sound {
                 Sound::Clip(clip) => clip.read(channel, first, self.looping, out),
                 Sound::Stream(stream) => stream.copy(channel, first, out),
-                Sound::Silence(_) => out.fill(0.0),
+                Sound::Live(_) | Sound::Silence(_) => out.fill(0.0),
             }
         };
         match &turn.path {
