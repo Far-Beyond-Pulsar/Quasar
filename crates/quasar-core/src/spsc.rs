@@ -90,6 +90,11 @@ impl<T> SpscProducer<T> {
         Ok(())
     }
 
+    /// Whether the consumer is gone: nothing takes what is pushed any more.
+    pub fn is_abandoned(&self) -> bool {
+        Arc::strong_count(&self.inner) == 1
+    }
+
     /// Items currently queued (a snapshot; the consumer may be popping concurrently).
     pub fn len(&self) -> usize {
         let tail = self.inner.tail.0.load(Ordering::Relaxed);
