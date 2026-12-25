@@ -208,8 +208,15 @@ impl Muffle {
             *sample = low[1] + keep[1] * (first - low[1]);
             keep = [keep[0] + step[0], keep[1] + step[1]];
         }
-        // Never so small that a processor slows down.
-        self.low = low.map(|low| if low.abs() < 1e-20 { 0.0 } else { low });
+        // Never so small that a processor slows down, and nothing that a broken
+        // sample made: that would stay in the filter for good.
+        self.low = low.map(|low| {
+            if low.is_finite() && low.abs() >= 1e-20 {
+                low
+            } else {
+                0.0
+            }
+        });
     }
 }
 
@@ -245,6 +252,23 @@ mod tests {
         assert!(heard[0] > 0.9, "{heard:?}");
         assert!((0.3..0.6).contains(&heard[1]), "{heard:?}");
         assert!((0.08..0.18).contains(&heard[2]), "{heard:?}");
+    }
+
+    #[test]
+    fn a_broken_sample_does_not_stay_in_the_muffling() {
+        let wall = Air {
+            middle: 0.3,
+            high: 0.3,
+            room: 0.0,
+        };
+        let mut muffle = Muffle::default();
+        let mut broken = [0.5; BLOCK];
+        broken[10] = f32::NAN;
+        muffle.play(&mut broken, wall, wall);
+        let mut wave = [0.5; BLOCK];
+        muffle.play(&mut wave, wall, wall);
+        assert!(wave.iter().all(|s| s.is_finite()), "{}", wave[BLOCK - 1]);
+        assert!(wave[BLOCK - 1] > 0.4, "{}", wave[BLOCK - 1]);
     }
 
     #[test]

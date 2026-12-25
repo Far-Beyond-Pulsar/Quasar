@@ -293,6 +293,11 @@ fn pole(hertz: f32) -> f32 {
     1.0 - (-TAU * hertz / RATE as f32).exp()
 }
 
+/// What a filter keeps: nothing, once a sample that was no number got into it.
+fn finite(state: f32) -> f32 {
+    if state.is_finite() { state } else { 0.0 }
+}
+
 /// The shares of a sound at one direction.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Spot {
@@ -390,6 +395,8 @@ impl Trail {
                 self.low += share * (*sample - self.low);
                 *sample += (from.spot.lift + step * (i + 1) as f32) * (*sample - self.low);
             }
+            // A broken sample would stay in the filter for good.
+            self.low = finite(self.low);
         }
         self.past.copy_from_slice(&samples[BLOCK..]);
         // The speakers it goes to, and those it comes from.
@@ -704,6 +711,8 @@ impl Stand {
                         kept.top += top_share * (rest - kept.top);
                         *high = rest + lift * (rest - kept.top);
                     }
+                    kept.poles = kept.poles.map(finite);
+                    kept.top = finite(kept.top);
                     kept.low.copy_from_slice(&low[BLOCK..]);
                     kept.high.copy_from_slice(&high[BLOCK..]);
                     listener.delay(&high, listener.middle, spare);
