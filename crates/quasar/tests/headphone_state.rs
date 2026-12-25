@@ -2,10 +2,12 @@
 //! went in, and a sound that is widened while it plays does not click.
 
 use std::f32::consts::TAU;
+use std::io::Cursor;
 use std::sync::Arc;
 
 use quasar_audio::{
-    BLOCK, Clip, Live, Mixer, Placed, RATE, Sound, Stage, Start, Voice, VoiceControl,
+    BLOCK, Live, Mixer, Placed, RATE, Sound, SoundReader, Stage, Start, StreamStep, Voice,
+    VoiceControl, stream,
 };
 
 /// A tone that has one broken sample, in its first block.
@@ -55,6 +57,35 @@ fn a_broken_sample_does_not_silence_the_sound_for_good() {
     assert!(peak > 0.02, "{peak}");
 }
 
+/// A float WAV file of a first order field: a tone all around, with one broken
+/// sample near the start. A [`Clip`](quasar_audio::Clip) keeps whole numbers, so
+/// only a stream can bring one.
+fn broken_field() -> Vec<u8> {
+    let frames = 64 * BLOCK as u32;
+    let bytes = frames * 16;
+    let mut file = Vec::new();
+    file.extend(b"RIFF");
+    file.extend((36 + bytes).to_le_bytes());
+    file.extend(b"WAVEfmt ");
+    file.extend(16u32.to_le_bytes());
+    file.extend(3u16.to_le_bytes());
+    file.extend(4u16.to_le_bytes());
+    file.extend(RATE.to_le_bytes());
+    file.extend((RATE * 16).to_le_bytes());
+    file.extend(16u16.to_le_bytes());
+    file.extend(32u16.to_le_bytes());
+    file.extend(b"data");
+    file.extend(bytes.to_le_bytes());
+    for frame in 0..frames {
+        let tone = (frame as f32 * 4_000.0 * TAU / RATE as f32).sin() * 0.2;
+        let all = if frame == 10 { f32::NAN } else { tone };
+        for sample in [all, 0.0, 0.0, 0.0] {
+            file.extend(sample.to_le_bytes());
+        }
+    }
+    file
+}
+
 #[test]
 fn a_broken_sample_does_not_silence_a_sound_field_for_good() {
     let (mut mixer, handle) = Mixer::new(4);
@@ -62,17 +93,16 @@ fn a_broken_sample_does_not_silence_a_sound_field_for_good() {
     for _ in 0..8 {
         mixer.block();
     }
-    let mut all: Vec<f32> = (0..64 * BLOCK)
-        .map(|i| (i as f32 * 4_000.0 * TAU / RATE as f32).sin() * 0.2)
-        .collect();
-    all[10] = f32::NAN;
-    let none = vec![0.0; all.len()];
-    let clip = Clip::new(&[&all[..], &none[..], &none[..], &none[..]]);
+    let file = broken_field();
+    let (reader, mut feeder) = stream(false, move || {
+        SoundReader::open(Cursor::new(file.clone()), Some("wav"))
+    });
+    feeder.feed().expect("it is in memory");
     let control = VoiceControl::new(Placed::centred(1.0), 1.0, 1.0);
-    let sound = Sound::Clip(Arc::new(clip));
-    let voice = Voice::ambisonic(control, sound, Start::default());
+    let voice = Voice::ambisonic(control, Sound::Stream(reader), Start::default());
     assert!(handle.play(voice.expect("first order")));
     for _ in 0..16 {
+        while feeder.feed().expect("it is in memory") == StreamStep::Fed {}
         mixer.block();
     }
     let [left, right] = mixer.block();
