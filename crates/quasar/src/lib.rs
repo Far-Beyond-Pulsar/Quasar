@@ -88,7 +88,7 @@ pub use output::Output;
 pub use quasar_core::spsc::SpscConsumer;
 pub use reel::Sound;
 pub use room::Air;
-pub use stage::{Placed, Stage, Surround};
+pub use stage::{CustomLayout, LayoutError, MOST_SPEAKERS, Placed, Stage, Surround};
 pub use stream::{StreamFeeder, StreamStep, stream};
 pub use thrown::{LATEST, MOST_THROWN, MOST_WITH_WALLS, Thrown};
 pub use voice::{Start, Voice, VoiceControl};

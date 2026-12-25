@@ -5,8 +5,7 @@
 use quasar_dsp::ambisonics::{AmbisonicRotator, MAX_CHANNELS, MAX_ORDER, channels};
 
 use crate::BLOCK;
-use crate::head::SPEAKERS;
-use crate::stage::PAST;
+use crate::stage::{MOST_SPEAKERS, PAST};
 
 /// A matrix that turns nothing.
 pub(crate) const AHEAD: [[f32; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
@@ -21,9 +20,9 @@ pub(crate) struct Field {
     /// The block, one signal for each ambisonic channel.
     pub channels: Vec<[f32; BLOCK]>,
     /// What the block is for each speaker it is decoded to.
-    pub speakers: Box<[[f32; BLOCK]; SPEAKERS]>,
+    pub speakers: Box<[[f32; BLOCK]; MOST_SPEAKERS]>,
     /// The end of each speaker's last block, for the ear that gets it later.
-    pub past: Box<[[f32; PAST]; SPEAKERS]>,
+    pub past: Box<[[f32; PAST]; MOST_SPEAKERS]>,
 }
 
 impl Field {
@@ -37,8 +36,8 @@ impl Field {
             rotation: AHEAD,
             begun: false,
             channels: vec![[0.0; BLOCK]; count],
-            speakers: Box::new([[0.0; BLOCK]; SPEAKERS]),
-            past: Box::new([[0.0; PAST]; SPEAKERS]),
+            speakers: Box::new([[0.0; BLOCK]; MOST_SPEAKERS]),
+            past: Box::new([[0.0; PAST]; MOST_SPEAKERS]),
         })
     }
 

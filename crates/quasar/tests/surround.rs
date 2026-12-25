@@ -4,8 +4,8 @@
 use std::sync::Arc;
 
 use quasar_audio::{
-    Air, BLOCK, Bus, BusControl, Clip, Desk, Mixer, MixerHandle, Output, Placed, RATE, Sound,
-    Stage, Start, Surround, Voice, VoiceControl,
+    Air, BLOCK, Bus, BusControl, Clip, CustomLayout, Desk, LayoutError, MOST_SPEAKERS, Mixer,
+    MixerHandle, Output, Placed, RATE, Sound, Stage, Start, Surround, Voice, VoiceControl,
 };
 use quasar_dsp::{ChannelRemap, DeviceChannelOrder};
 
@@ -15,8 +15,12 @@ const CENTRE: usize = 2;
 const BASS: usize = 3;
 
 fn mixer(surround: Surround) -> (Mixer, MixerHandle) {
+    on_stage(Stage::Surround(surround))
+}
+
+fn on_stage(stage: Stage) -> (Mixer, MixerHandle) {
     let (mut mixer, handle) = Mixer::new(64);
-    handle.set_stage(Stage::Surround(surround));
+    handle.set_stage(stage);
     hear(&mut mixer, 8);
     (mixer, handle)
 }
@@ -49,7 +53,7 @@ fn tone(level: f32) -> Vec<f32> {
 
 /// What each speaker plays in the next `blocks`.
 fn hear(mixer: &mut Mixer, blocks: usize) -> Vec<Vec<f32>> {
-    let mut heard = vec![Vec::new(); 20];
+    let mut heard = vec![Vec::new(); MOST_SPEAKERS];
     for _ in 0..blocks {
         mixer.block();
         for (at, heard) in heard.iter_mut().enumerate() {
@@ -378,4 +382,178 @@ fn the_latency_told_is_when_a_started_sound_is_heard() {
             "{rate}: onset {onset}, told {told}"
         );
     }
+}
+
+/// Where the 64 speakers of [`dome`] are, as far around and up.
+fn dome_angles() -> Vec<(f32, f32)> {
+    // Front left and right, the centre and the bass, and the rest of that ring.
+    let mut angles = vec![(-30.0, 0.0), (30.0, 0.0), (0.0, 0.0), (0.0, -90.0)];
+    let around = |count: usize, from: f32, up: f32| {
+        (0..count).map(move |at| (from + at as f32 * 360.0 / count as f32, up))
+    };
+    let rest = around(24, 0.0, 0.0).filter(|(to, _)| ![0.0, 30.0, 330.0].contains(to));
+    angles.extend(rest);
+    angles.extend(around(20, 0.0, 35.0));
+    angles.extend(around(12, 15.0, 65.0));
+    angles.extend(around(7, 0.0, -35.0));
+    angles
+}
+
+fn dome() -> CustomLayout {
+    let places: Vec<_> = dome_angles().iter().map(|&(a, u)| at(a, u).to).collect();
+    CustomLayout::new(&places, &[BASS]).unwrap()
+}
+
+#[test]
+fn a_custom_layout_has_sixty_four_speakers_and_each_plays_alone() {
+    assert_eq!(dome().places().len(), MOST_SPEAKERS);
+    let (mut mixer, handle) = on_stage(Stage::Custom(dome()));
+    let sound = play(&handle, &tone(0.1), at(0.0, 0.0));
+    for (speaker, (around, up)) in dome_angles().into_iter().enumerate() {
+        if speaker == BASS {
+            continue;
+        }
+        sound.place(at(around, up));
+        hear(&mut mixer, 4);
+        let levels = levels(&mut mixer);
+        assert_eq!(levels.len(), MOST_SPEAKERS);
+        for (other, level) in levels.iter().enumerate() {
+            let wanted = if other == speaker { 0.1414 } else { 0.0 };
+            assert!(
+                (level - wanted).abs() < 0.005,
+                "speaker {speaker}, on {other}: {level}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_custom_layout_is_as_loud_from_everywhere_and_spreads_over_all_of_it() {
+    let (mut mixer, handle) = on_stage(Stage::Custom(dome()));
+    let sound = play(&handle, &tone(0.1), Placed::centred(1.0));
+    hear(&mut mixer, 4);
+    let plain = levels(&mut mixer);
+    assert!(plain[CENTRE..].iter().all(|level| *level == 0.0));
+    for (around, up) in [
+        (7.0, 3.0),
+        (100.0, 20.0),
+        (181.0, 50.0),
+        (250.0, -20.0),
+        (0.0, 90.0),
+        (0.0, -90.0),
+    ] {
+        sound.place(at(around, up));
+        hear(&mut mixer, 4);
+        let levels = levels(&mut mixer);
+        let apart = 10.0 * (power(&levels) / power(&plain)).log10();
+        assert!(apart.abs() < 0.1, "{around}, {up}: {apart} dB");
+        assert_eq!(levels[BASS], 0.0);
+    }
+    sound.set_spread(1.0);
+    hear(&mut mixer, 8);
+    let wide = levels(&mut mixer);
+    let playing = wide.iter().filter(|level| **level > 0.001).count();
+    assert!(playing > 55, "{playing}: {wide:?}");
+    assert_eq!(wide[BASS], 0.0);
+    let apart = 10.0 * (power(&wide) / power(&plain)).log10();
+    assert!(apart.abs() < 0.1, "{apart} dB");
+}
+
+#[test]
+fn a_custom_layout_echoes_from_around_and_above() {
+    let (mut mixer, handle) = on_stage(Stage::Custom(dome()));
+    handle.set_room([1.5; 3]);
+    play(&handle, &tone(0.1), Placed::centred(0.0)).set_air(Air {
+        room: 0.5,
+        ..Air::CLEAR
+    });
+    hear(&mut mixer, 300);
+    let angles = dome_angles();
+    let levels = levels(&mut mixer);
+    let echoing: Vec<usize> = (0..levels.len()).filter(|&at| levels[at] > 0.0).collect();
+    assert_eq!(echoing.len(), 8, "{echoing:?}");
+    assert!(!echoing.contains(&BASS));
+    assert!(echoing.iter().any(|&at| angles[at].1 > 30.0), "{echoing:?}");
+}
+
+#[test]
+fn a_device_gets_all_sixty_four_speakers_at_any_rate() {
+    for rate in [RATE, 44_100] {
+        let (mut mixer, handle) = Mixer::new(8);
+        handle.set_stage(Stage::Custom(dome()));
+        let (around, up) = dome_angles()[63];
+        play(&handle, &tone(0.1), at(around, up));
+        let mut output = Output::new(rate, 64);
+        let mut out = vec![0.0; 441 * 64];
+        for _ in 0..40 {
+            output.fill(&mut mixer, &mut out);
+        }
+        for channel in 0..64 {
+            let samples = out.iter().skip(channel).step_by(64);
+            let peak = samples.fold(0.0f32, |most, s| most.max(s.abs()));
+            let wanted = if channel == 63 { 0.1414 } else { 0.0 };
+            assert!((peak - wanted).abs() < 0.005, "{rate} {channel}: {peak}");
+        }
+    }
+}
+
+#[test]
+fn a_stage_changes_between_many_speakers_and_the_head_while_sounds_play() {
+    let (mut mixer, handle) = Mixer::new(8);
+    handle.set_room([1.5; 3]);
+    play(&handle, &tone(0.1), at(100.0, 40.0)).set_air(Air {
+        room: 0.5,
+        ..Air::CLEAR
+    });
+    for stage in [
+        Stage::Custom(dome()),
+        Stage::Headphones,
+        Stage::Custom(dome()),
+        Stage::Speakers,
+    ] {
+        handle.set_stage(stage);
+        hear(&mut mixer, 40);
+        let heard = levels(&mut mixer);
+        let channels = if matches!(stage, Stage::Custom(_)) {
+            64
+        } else {
+            2
+        };
+        assert_eq!(heard.len(), channels);
+        assert!(heard.iter().all(|level| level.is_finite()));
+        assert!(power(&heard) > 1e-4, "{stage:?}");
+    }
+}
+
+#[test]
+fn speakers_that_are_no_layout_are_refused() {
+    let [left, right] = [at(-30.0, 0.0).to, at(30.0, 0.0).to];
+    let new = |places: &[[f32; 3]], bass: &[usize]| CustomLayout::new(places, bass).map(|_| ());
+    assert_eq!(new(&[left, right], &[]), Ok(()));
+    assert_eq!(new(&[left], &[]), Err(LayoutError::Count(1)));
+    assert_eq!(new(&[left; 65], &[]), Err(LayoutError::Count(65)));
+    assert_eq!(
+        new(&[left, right], &[2]),
+        Err(LayoutError::NoSuchSpeaker(2))
+    );
+    assert_eq!(new(&[left, right], &[1]), Err(LayoutError::BassInFront(1)));
+    assert_eq!(
+        new(&[left, [0.0; 3]], &[]),
+        Err(LayoutError::NoDirection(1))
+    );
+    assert_eq!(
+        new(&[left, [f32::NAN; 3]], &[]),
+        Err(LayoutError::NoDirection(1))
+    );
+    assert_eq!(
+        new(&[left, right, left], &[]),
+        Err(LayoutError::SamePlace(0, 2))
+    );
+    // What plays the bass is nowhere, and places are directions.
+    assert_eq!(new(&[left, right, [0.0; 3]], &[2]), Ok(()));
+    let far = left.map(|side| side * 3.0);
+    assert_eq!(
+        CustomLayout::new(&[left, right], &[]),
+        CustomLayout::new(&[far, right], &[])
+    );
 }

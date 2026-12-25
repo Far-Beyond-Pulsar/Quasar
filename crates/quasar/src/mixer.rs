@@ -378,7 +378,8 @@ impl Mixer {
     }
 
     /// What the speaker `at` plays of the last [`block`](Self::block), in the
-    /// order of [`Surround`](crate::stage::Surround). `None` past the last one
+    /// order of [`Surround`](crate::stage::Surround) or of the
+    /// [`CustomLayout`](crate::stage::CustomLayout). `None` past the last one
     /// of the stage.
     pub fn speaker(&self, at: usize) -> Option<&[f32]> {
         let out = &self.stand.out;

@@ -4,10 +4,17 @@ use quasar_dsp::vbap::ramp_add;
 
 use crate::BLOCK;
 use crate::head::SPEAKERS;
+use crate::stage::MOST_SPEAKERS;
 
-/// Signals for the speakers around the head: each ear's own. Those of a room
-/// are the first of them.
-pub(crate) const AROUND: usize = 2 * SPEAKERS;
+/// Signals for speakers around: each ear's own of those around the head, or
+/// those of a room. As many as the larger needs.
+pub(crate) const AROUND: usize = if 2 * SPEAKERS > MOST_SPEAKERS {
+    2 * SPEAKERS
+} else {
+    MOST_SPEAKERS
+};
+// A bit for each.
+const _: () = assert!(AROUND <= u64::BITS as usize);
 
 /// What plays in a block: a left and a right signal as they are heard, and
 /// one for each speaker around the listener: of the room, or around the head,

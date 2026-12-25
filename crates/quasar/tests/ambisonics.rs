@@ -3,7 +3,8 @@
 use std::sync::Arc;
 
 use quasar_audio::{
-    Clip, Mixer, MixerHandle, Placed, RATE, Sound, Stage, Start, Surround, Voice, VoiceControl,
+    Clip, CustomLayout, Mixer, MixerHandle, Placed, RATE, Sound, Stage, Start, Surround, Voice,
+    VoiceControl,
 };
 use quasar_dsp::ambisonics::{channels, encode_direction};
 
@@ -53,13 +54,15 @@ fn play(handle: &MixerHandle, order: usize, from: [f32; 3]) -> Arc<VoiceControl>
 /// the two ears, or of all the speakers to each side.
 fn powers(mixer: &mut Mixer, stage: Stage) -> [f32; 2] {
     // The side of each output, and which output it is.
-    let sides: Vec<(usize, usize)> = match stage {
-        Stage::Surround(surround) => (surround.places().iter().enumerate())
-            .filter(|(_, place)| place[0].abs() > 0.1)
-            .map(|(at, place)| (usize::from(place[0] > 0.0), at))
-            .collect(),
-        _ => vec![(0, 0), (1, 1)],
+    let places = match stage {
+        Stage::Surround(surround) => surround.places(),
+        Stage::Custom(layout) => layout.places().to_vec(),
+        _ => vec![LEFT, [1.0, 0.0, 0.0]],
     };
+    let sides: Vec<(usize, usize)> = (places.iter().enumerate())
+        .filter(|(_, place)| place[0].abs() > 0.1)
+        .map(|(at, place)| (usize::from(place[0] > 0.0), at))
+        .collect();
     for _ in 0..8 {
         mixer.block();
     }
@@ -74,6 +77,18 @@ fn powers(mixer: &mut Mixer, stage: Stage) -> [f32; 2] {
     powers
 }
 
+/// 64 speakers: a ring at the height of the ears and one above.
+fn rings() -> CustomLayout {
+    let places: Vec<[f32; 3]> = (0..64)
+        .map(|at| {
+            let around = ((at / 2) as f32 + 0.5) * std::f32::consts::TAU / 32.0;
+            let (sin, cos) = around.sin_cos();
+            [sin, (at % 2) as f32 * 0.7, -cos]
+        })
+        .collect();
+    CustomLayout::new(&places, &[]).expect("all apart")
+}
+
 #[test]
 fn a_direction_is_heard_from_its_side_and_turns_with_the_field() {
     let stages = [
@@ -81,6 +96,7 @@ fn a_direction_is_heard_from_its_side_and_turns_with_the_field() {
         Stage::Surround(Surround::Four),
         Stage::Surround(Surround::Eight),
         Stage::Headphones,
+        Stage::Custom(rings()),
     ];
     for stage in stages {
         for order in [1, 3] {

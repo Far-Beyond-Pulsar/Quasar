@@ -10,7 +10,7 @@
 //! `mixer/head/README.md`.
 
 use crate::BLOCK;
-use crate::wave::{AROUND as SIGNALS, Wave};
+use crate::wave::Wave;
 
 /// Virtual speakers around the head.
 pub const SPEAKERS: usize = 26;
@@ -56,6 +56,9 @@ pub fn delay(table: &[f32; DELAYS], to: [f32; 3]) -> f32 {
 
 /// Every speaker's filter for the left ear, then the left ear's delays.
 static MEASURED: &[u8; 4 * (SPEAKERS * TAPS + DELAYS)] = include_bytes!("../head/head.bin");
+
+/// Signals the head plays: each ear's speakers.
+const SIGNALS: usize = 2 * SPEAKERS;
 
 /// The head at work.
 pub(crate) struct Head {
@@ -147,4 +150,4 @@ fn filter(samples: &[f32; TAPS + BLOCK], taps: &[f32; TAPS], out: &mut [f32; BLO
         }
     }
 }
-const _: () = assert!(TAPS.is_multiple_of(8) && SIGNALS <= 64);
+const _: () = assert!(TAPS.is_multiple_of(8));
