@@ -21,6 +21,9 @@ pub struct Output {
     resampler: Option<PolyphaseResampler>,
     /// Mixed frames not yet given out, from `used` on.
     block: Box<Frames>,
+    /// Those on their way to the device, one for each channel `played`: too
+    /// many for the stack of a device's thread.
+    given: Vec<[f32; BLOCK]>,
     used: usize,
     begun: bool,
     /// Which speaker each of the device's channels is, where that is not the
@@ -37,6 +40,7 @@ impl Output {
             resampler: (rate != RATE)
                 .then(|| PolyphaseResampler::new(played, f64::from(RATE), f64::from(rate))),
             block: Box::new([[0.0; BLOCK]; MOST_SPEAKERS]),
+            given: vec![[0.0; BLOCK]; played],
             used: BLOCK,
             begun: false,
             order: None,
@@ -79,13 +83,14 @@ impl Output {
         let channels = self.channels;
         for piece in out.chunks_mut(BLOCK * channels) {
             let count = piece.len() / channels;
-            let mut frames = [[0.0; BLOCK]; MOST_SPEAKERS];
+            // Taken and put back, which allocates nothing.
+            let mut frames = std::mem::take(&mut self.given);
             self.next(mixer, &mut frames, count);
-            if channels == 1 {
-                let [left, right, ..] = &frames;
+            if let (1, [left, right, ..]) = (channels, frames.as_slice()) {
                 for (out, (l, r)) in piece.iter_mut().zip(left.iter().zip(right)) {
                     *out = 0.5 * (l + r);
                 }
+                self.given = frames;
                 continue;
             }
             for (i, frame) in piece.chunks_mut(channels).enumerate() {
@@ -99,11 +104,12 @@ impl Output {
                     *out = samples.and_then(|s| s.get(i)).copied().unwrap_or(0.0);
                 }
             }
+            self.given = frames;
         }
     }
 
     /// The next `count` frames into `out`.
-    fn next(&mut self, mixer: &mut Mixer, out: &mut Frames, count: usize) {
+    fn next(&mut self, mixer: &mut Mixer, out: &mut [[f32; BLOCK]], count: usize) {
         let mut done = 0;
         while done < count {
             if self.used == BLOCK {
@@ -119,7 +125,12 @@ impl Output {
             let from = self.block.each_ref().map(|block| &block[self.used..]);
             match &mut self.resampler {
                 Some(resampler) => {
-                    let mut out = out.each_mut().map(|out| &mut out[done..count]);
+                    let mut channels = out.iter_mut();
+                    let mut out: [&mut [f32]; MOST_SPEAKERS] = std::array::from_fn(|_| {
+                        channels
+                            .next()
+                            .map_or_else(Default::default, |out| &mut out[done..count])
+                    });
                     let step = resampler.process(&from[..self.played], &mut out[..self.played]);
                     self.used += step.consumed;
                     done += step.produced;

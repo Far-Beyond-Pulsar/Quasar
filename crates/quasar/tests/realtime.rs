@@ -6,8 +6,8 @@ use std::cell::Cell;
 use std::sync::Arc;
 
 use quasar_audio::{
-    Bus, BusControl, Change, Clip, Compressor, Desk, Feed, Mix, MixControl, Mixer, Output, Placed,
-    RATE, Range, Sound, Stage, Start, Surround, Thrown, Voice, VoiceControl,
+    Bus, BusControl, Change, Clip, Compressor, CustomLayout, Desk, Feed, Mix, MixControl, Mixer,
+    Output, Placed, RATE, Range, Sound, Stage, Start, Surround, Thrown, Voice, VoiceControl,
 };
 
 thread_local! {
@@ -141,12 +141,24 @@ fn ambisonic_sounds_never_call_the_allocator() {
     let third = Arc::new(Clip::new(&[&wave[..]; 16]));
     let mut output = Output::new(48_000, 8);
     let mut out = vec![0.0; 8 * 512];
+    // As many speakers as there can be, in two rings.
+    let places: Vec<[f32; 3]> = (0..64)
+        .map(|at| {
+            let around = (at / 2) as f32 * std::f32::consts::TAU / 32.0;
+            let (sin, cos) = around.sin_cos();
+            [sin, (at % 2) as f32 * 0.7, -cos]
+        })
+        .collect();
     let stages = [
         Stage::Speakers,
         Stage::Headphones,
         Stage::Surround(Surround::Eight),
+        Stage::Custom(CustomLayout::new(&places, &[3]).unwrap()),
     ];
-    for round in 0..120u32 {
+    let mut many = Output::new(44_100, 64);
+    let mut heard = vec![0.0; 64 * 512];
+    handle.set_room([1.0; 3]);
+    for round in 0..160u32 {
         if round % 40 == 0 {
             handle.set_stage(stages[(round / 40) as usize]);
         }
@@ -161,7 +173,11 @@ fn ambisonic_sounds_never_call_the_allocator() {
         let (sin, cos) = (round as f32 * 0.3).sin_cos();
         control.set_rotation([[cos, 0.0, -sin], [0.0, 1.0, 0.0], [sin, 0.0, cos]]);
         CALLS.set(Some(0));
-        output.fill(&mut mixer, &mut out);
+        if round < 120 {
+            output.fill(&mut mixer, &mut out);
+        } else {
+            many.fill(&mut mixer, &mut heard);
+        }
         assert_eq!(CALLS.take(), Some(0), "round {round}");
         if round % 10 == 9 {
             control.stop(0.0);

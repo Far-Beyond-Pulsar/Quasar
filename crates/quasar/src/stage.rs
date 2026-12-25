@@ -3,6 +3,7 @@
 //! the speakers around the head get it, and when.
 
 use std::f32::consts::{FRAC_1_SQRT_2, FRAC_PI_4, SQRT_2, TAU};
+use std::fmt;
 
 use quasar_dsp::AudioBuffer;
 use quasar_dsp::ambisonics::{AmbisonicDecoder, MAX_CHANNELS, MAX_ORDER, channels};
@@ -13,10 +14,12 @@ use quasar_dsp::vbap::{VbapPanner, ramp_add};
 use crate::BLOCK;
 use crate::field::Field;
 use crate::head::{self, Head, SPEAKERS};
-use crate::wave::{AROUND, Wave};
+use crate::wave::{AROUND, Wave, bits};
 
 /// What the game is listened to with.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+// A layout holds its places: it is kept and copied as the other stages are.
+#[allow(clippy::large_enum_variant)]
 pub enum Stage {
     /// Two speakers: sounds are placed between them.
     #[default]
@@ -26,6 +29,8 @@ pub enum Stage {
     Surround(Surround),
     /// Sounds are placed around the head.
     Headphones,
+    /// Speakers where the game says they are.
+    Custom(CustomLayout),
 }
 
 /// Speakers around the room, in the order Windows knows them: the front left
@@ -88,10 +93,154 @@ impl Surround {
     }
 }
 
+/// Speakers anywhere around the listener: up to [`MOST_SPEAKERS`], in the
+/// order of the device's channels.
+///
+/// The first two are the front left and right: what has no place in the world
+/// plays on them.
+#[derive(Clone, Copy, PartialEq)]
+pub struct CustomLayout {
+    /// The direction of each, one long; straight ahead for those of the bass
+    /// and past the last.
+    places: [[f32; 3]; MOST_SPEAKERS],
+    count: u8,
+    /// A bit for each that plays the bass.
+    bass: u64,
+}
+
+/// No place is anything but finite.
+impl Eq for CustomLayout {}
+
+impl fmt::Debug for CustomLayout {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CustomLayout")
+            .field("places", &self.places())
+            .field("bass", &self.bass().collect::<Vec<_>>())
+            .finish()
+    }
+}
+
+/// Why speakers are no [`CustomLayout`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LayoutError {
+    /// Fewer than two speakers, or more than [`MOST_SPEAKERS`].
+    Count(usize),
+    /// The bass was given to a speaker there is none of.
+    NoSuchSpeaker(usize),
+    /// One of the front two was given the bass.
+    BassInFront(usize),
+    /// This speaker's place says no direction: it is not finite, or where the
+    /// listener is.
+    NoDirection(usize),
+    /// These two are in the same direction.
+    SamePlace(usize, usize),
+}
+
+impl fmt::Display for LayoutError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
+            Self::Count(count) => {
+                write!(f, "{count} speakers: from 2 to {MOST_SPEAKERS} can be had")
+            }
+            Self::NoSuchSpeaker(at) => write!(f, "the bass is on speaker {at}, which is not there"),
+            Self::BassInFront(at) => {
+                write!(f, "speaker {at} is one of the front two, not the bass")
+            }
+            Self::NoDirection(at) => write!(f, "speaker {at} is in no direction"),
+            Self::SamePlace(a, b) => write!(f, "speakers {a} and {b} are in the same direction"),
+        }
+    }
+}
+
+impl std::error::Error for LayoutError {}
+
+impl CustomLayout {
+    /// Speakers at `places`, each to the right, up and back of the listener,
+    /// of which those in `bass` play only the bass: nothing is panned to them,
+    /// and their places mean nothing. Only the direction of a place counts:
+    /// delays and levels for how far each is are the device's to set.
+    pub fn new(places: &[[f32; 3]], bass: &[usize]) -> Result<Self, LayoutError> {
+        let count = places.len();
+        if !(2..=MOST_SPEAKERS).contains(&count) {
+            return Err(LayoutError::Count(count));
+        }
+        let mut layout = Self {
+            places: [[0.0, 0.0, -1.0]; MOST_SPEAKERS],
+            count: count as u8,
+            bass: 0,
+        };
+        for &at in bass {
+            if at >= count {
+                return Err(LayoutError::NoSuchSpeaker(at));
+            }
+            if at < 2 {
+                return Err(LayoutError::BassInFront(at));
+            }
+            layout.bass |= 1 << at;
+        }
+        for (at, place) in places.iter().enumerate() {
+            if layout.bass >> at & 1 == 1 {
+                continue;
+            }
+            let far = place.iter().map(|side| side * side).sum::<f32>().sqrt();
+            if !far.is_finite() || far < 1e-4 {
+                return Err(LayoutError::NoDirection(at));
+            }
+            let to = place.map(|side| side / far);
+            // Less than a degree apart.
+            let same = |other: &usize| {
+                let other_to = layout.places[*other];
+                let near: f32 = to.iter().zip(other_to).map(|(a, b)| a * b).sum();
+                layout.bass >> *other & 1 == 0 && near > 0.9999
+            };
+            if let Some(other) = (0..at).find(same) {
+                return Err(LayoutError::SamePlace(other, at));
+            }
+            layout.places[at] = to;
+        }
+        Ok(layout)
+    }
+
+    /// The direction of each speaker, one long.
+    pub fn places(&self) -> &[[f32; 3]] {
+        &self.places[..usize::from(self.count)]
+    }
+
+    /// The speakers that play the bass.
+    pub fn bass(&self) -> impl Iterator<Item = usize> {
+        bits(self.bass)
+    }
+
+    /// Those the echo of a place comes from: as far from each other as there
+    /// are any.
+    fn echo(&self) -> Vec<usize> {
+        let mut left: Vec<usize> = (0..self.places().len())
+            .filter(|at| self.bass >> at & 1 == 0)
+            .collect();
+        let mut chosen = vec![left.remove(0)];
+        while chosen.len() < ECHO.len() && !left.is_empty() {
+            // How close the closest of those chosen is.
+            let near = |at: usize| {
+                let to = self.places[at];
+                let dots = chosen.iter().map(|&other| {
+                    let other = self.places[other];
+                    to.iter().zip(other).map(|(a, b)| a * b).sum::<f32>()
+                });
+                dots.fold(-1.0f32, f32::max)
+            };
+            let all = left.iter().map(|&at| near(at)).enumerate();
+            let next = all
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+                .map_or(0, |next| next.0);
+            chosen.push(left.remove(next));
+        }
+        chosen
+    }
+}
+
 /// The most speakers a [`Stage`] has.
-pub const MOST_SPEAKERS: usize = 20;
-/// The most of them that share a sound: a spread one is on all of them.
-const SHARES: usize = SPEAKERS;
+pub const MOST_SPEAKERS: usize = 64;
+const _: () = assert!(SPEAKERS <= MOST_SPEAKERS);
 
 /// How loud a sound is, and where it comes from.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -122,14 +271,27 @@ const NEAR: usize = 8;
 pub(crate) const PAST: usize = 64;
 
 /// The shares of a sound at one direction.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Spot {
     /// How loud it is on the left and right as it is.
     pub ears: [f32; 2],
-    /// The speakers around that get it, and how loud.
-    pub around: [(u8, f32); SHARES],
+    /// How loud it is on each speaker around.
+    around: [f32; MOST_SPEAKERS],
+    /// A bit for each of them that gets it.
+    fed: u64,
     /// When each ear gets it, in [`FINE`] parts of a sample.
     delays: [u16; 2],
+}
+
+impl Default for Spot {
+    fn default() -> Self {
+        Self {
+            ears: [0.0; 2],
+            around: [0.0; MOST_SPEAKERS],
+            fed: 0,
+            delays: [0; 2],
+        }
+    }
 }
 
 /// A sound's shares and level at the edge of a block.
@@ -146,10 +308,8 @@ impl Aim<'_> {
     }
 
     /// How loud it is on one of the speakers around.
-    fn on(&self, speaker: u8) -> f32 {
-        let shares = self.spot.around.iter();
-        let share: f32 = shares.filter(|on| on.0 == speaker).map(|on| on.1).sum();
-        share * self.level
+    fn on(&self, speaker: usize) -> f32 {
+        self.spot.around[speaker] * self.level
     }
 }
 
@@ -188,18 +348,13 @@ impl Trail {
         samples[..PAST].copy_from_slice(&*self.0);
         samples[PAST..].copy_from_slice(block);
         self.follow(block);
-        // The speakers it goes to, and those it comes from that are not among
-        // them.
-        let shares = |aim: &Aim<'_>| aim.spot.around.map(|(speaker, gain)| (gain > 0.0, speaker));
-        let (before, after) = (shares(&from), shares(&to));
-        let left = before.into_iter().filter(|on| !after.contains(on));
-        let speakers = after.into_iter().chain(left);
-        let mut on = [(0, (0.0, 0.0)); 2 * SHARES];
+        // The speakers it goes to, and those it comes from.
+        let mut on = [(0, (0.0, 0.0)); MOST_SPEAKERS];
         let mut count = 0;
-        for (_, speaker) in speakers.filter(|on| on.0) {
+        for speaker in bits(from.spot.fed | to.spot.fed) {
             let gains = (from.on(speaker), to.on(speaker));
             if gains != (0.0, 0.0) {
-                on[count] = (usize::from(speaker), gains);
+                on[count] = (speaker, gains);
                 count += 1;
             }
         }
@@ -231,7 +386,7 @@ enum Around {
 /// The speakers of a room.
 struct Ring {
     panner: VbapPanner,
-    echo: &'static [usize],
+    echo: Vec<usize>,
     /// Where each of them is, and which play the bass.
     positions: Vec<[f32; 3]>,
     bass: Vec<usize>,
@@ -257,9 +412,29 @@ struct Listener {
 const ECHO: [u8; 8] = [1, 3, 5, 7, 9, 11, 12, 15];
 
 impl Ring {
-    fn new(surround: Surround) -> Self {
+    fn surround(surround: Surround) -> Self {
         let layout = surround.layout();
-        let (positions, bass) = (layout_positions(&layout), layout_lfe(&layout));
+        Self::new(
+            layout_panner(&layout),
+            layout_positions(&layout),
+            layout_lfe(&layout).to_vec(),
+            surround.echo().to_vec(),
+        )
+    }
+
+    fn custom(layout: &CustomLayout) -> Self {
+        let positions = layout.places().to_vec();
+        let bass: Vec<usize> = layout.bass().collect();
+        let panner = VbapPanner::new(&positions, &bass);
+        Self::new(panner, positions, bass, layout.echo())
+    }
+
+    fn new(
+        panner: VbapPanner,
+        positions: Vec<[f32; 3]>,
+        bass: Vec<usize>,
+        echo: Vec<usize>,
+    ) -> Self {
         let mut loudness = [[0.0; 2]; AROUND];
         for (at, position) in positions.iter().enumerate() {
             loudness[at] = match position[0] {
@@ -270,10 +445,10 @@ impl Ring {
             };
         }
         Self {
-            panner: layout_panner(&layout),
-            echo: surround.echo(),
+            panner,
+            echo,
             positions,
-            bass: bass.to_vec(),
+            bass,
             loudness,
         }
     }
@@ -283,7 +458,7 @@ impl Listener {
     fn new() -> Self {
         let (head, speakers) = (Head::new(), head::speakers());
         let mut loudness = [[0.0; 2]; AROUND];
-        for (at, loudness) in loudness.iter_mut().enumerate() {
+        for (at, loudness) in loudness.iter_mut().take(2 * SPEAKERS).enumerate() {
             loudness[at / SPEAKERS] = head.loudness(at);
         }
         Self {
@@ -304,11 +479,8 @@ impl Stand {
     pub fn new(stage: Stage) -> Self {
         let (around, channels) = match stage {
             Stage::Speakers => (Around::Nothing, 2),
-            Stage::Surround(surround) => {
-                let ring = Ring::new(surround);
-                let channels = ring.panner.num_outputs();
-                (Around::Room(Box::new(ring)), channels)
-            }
+            Stage::Surround(surround) => Self::room(Ring::surround(surround)),
+            Stage::Custom(layout) => Self::room(Ring::custom(&layout)),
             Stage::Headphones => (Around::Head(Box::new(Listener::new())), 2),
         };
         Self {
@@ -316,6 +488,11 @@ impl Stand {
             around,
             out: AudioBuffer::new(channels as u16, BLOCK as u16),
         }
+    }
+
+    fn room(ring: Ring) -> (Around, usize) {
+        let channels = ring.panner.num_outputs();
+        (Around::Room(Box::new(ring)), channels)
     }
 
     fn is_around(&self) -> bool {
@@ -354,7 +531,7 @@ impl Stand {
         };
         let to = to.map(|side| side / far);
         let there = far.min(1.0);
-        let mut gains = [0.0; SPEAKERS];
+        let mut gains = [0.0; MOST_SPEAKERS];
         let gains = &mut gains[..panner.num_outputs()];
         spread_gains(panner, to, spread, gains);
         let mut spot = Spot {
@@ -374,9 +551,11 @@ impl Stand {
             // As loud as the two speakers that play one with no place.
             _ => there * SQRT_2,
         };
-        let used = gains.iter().enumerate().filter(|(_, gain)| **gain > 0.0);
-        for (share, (speaker, gain)) in spot.around.iter_mut().zip(used) {
-            *share = (speaker as u8, gain * scale);
+        for (speaker, gain) in gains.iter().enumerate() {
+            if *gain > 0.0 {
+                spot.around[speaker] = gain * scale;
+                spot.fed |= 1 << speaker;
+            }
         }
         spot
     }
@@ -440,7 +619,7 @@ impl Stand {
         let input: [&[f32]; MAX_CHANNELS] =
             std::array::from_fn(|_| signals.next().map_or(&[][..], |signal| &signal[..]));
         let mut speakers = field.speakers.iter_mut();
-        let mut out: [&mut [f32]; SPEAKERS] = std::array::from_fn(|_| {
+        let mut out: [&mut [f32]; MOST_SPEAKERS] = std::array::from_fn(|_| {
             speakers
                 .next()
                 .map_or_else(Default::default, |speaker| &mut speaker[..])
