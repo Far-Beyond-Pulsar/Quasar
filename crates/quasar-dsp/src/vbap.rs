@@ -403,7 +403,7 @@ impl VbapPanner {
                 if nearest >= 1.0 - 1e-6 {
                     continue; // already a point there
                 }
-                if best.map_or(true, |(_, b)| nearest < b - 1e-9) {
+                if best.is_none_or(|(_, b)| nearest < b - 1e-9) {
                     best = Some((c, nearest));
                 }
             }

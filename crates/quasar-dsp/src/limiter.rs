@@ -521,7 +521,7 @@ impl OutputSafety {
         self.dq_val[tail] = v;
         self.dq_len += 1;
         // Drop values that left the window.
-        while self.dq_len > 0 && self.dq_idx[self.dq_head] + n as u64 + 1 <= t {
+        while self.dq_len > 0 && self.dq_idx[self.dq_head] + (n as u64) < t {
             self.dq_head = (self.dq_head + 1) % DQ_CAP;
             self.dq_len -= 1;
         }
@@ -550,21 +550,21 @@ fn true_peak_kernel() -> [[f32; TP_TAPS_PER_PHASE]; 4] {
     let norm = bessel_i0(BETA);
     let mut out = [[0.0_f32; TP_TAPS_PER_PHASE]; 4];
     out[0][TP_TAPS_PER_PHASE / 2] = 1.0;
-    for p in 1..4 {
+    for (p, phase) in out.iter_mut().enumerate().skip(1) {
         let mut row = [0.0_f64; TP_TAPS_PER_PHASE];
         let mut sum = 0.0;
-        for j in 0..TP_TAPS_PER_PHASE {
+        for (j, tap) in row.iter_mut().enumerate() {
             let k = p + 4 * j;
             let t = k as f64 - half; // in 4x-rate samples
             let r = t / half;
             let w = bessel_i0(BETA * (1.0 - r * r).max(0.0).sqrt()) / norm;
             let a = std::f64::consts::PI * t / 4.0;
             let sinc = if t == 0.0 { 1.0 } else { a.sin() / a };
-            row[j] = sinc * w;
-            sum += row[j];
+            *tap = sinc * w;
+            sum += *tap;
         }
-        for j in 0..TP_TAPS_PER_PHASE {
-            out[p][j] = (row[j] / sum) as f32;
+        for (to, tap) in phase.iter_mut().zip(row) {
+            *to = (tap / sum) as f32;
         }
     }
     out
@@ -714,7 +714,7 @@ pub fn detector_true_peak(signal: &[f32]) -> f32 {
     let coef = true_peak_kernel();
     let mut hist = [0.0_f32; TP_STATE_LEN];
     let mut peak = 0.0_f32;
-    for &x in signal.iter().chain(std::iter::repeat(&0.0_f32).take(TP_TAPS_PER_PHASE + 2)) {
+    for &x in signal.iter().chain(std::iter::repeat_n(&0.0_f32, TP_TAPS_PER_PHASE + 2)) {
         peak = peak.max(true_peak_step(&coef, &mut hist, x));
     }
     peak

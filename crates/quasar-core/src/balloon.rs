@@ -236,7 +236,7 @@ impl Balloon {
             if content.is_empty() {
                 continue;
             }
-            let fields: Vec<&str> = content.split(|c: char| c == ',' || c == ';' || c == '\t' || c == ' ').filter(|s| !s.is_empty()).collect();
+            let fields: Vec<&str> = content.split([',', ';', '\t', ' ']).filter(|s| !s.is_empty()).collect();
             if header_allowed && fields[0].parse::<f32>().is_err() {
                 header_allowed = false;
                 continue;
@@ -314,7 +314,7 @@ impl Balloon {
             (0, 0, 0.0)
         } else {
             let k = self.az.partition_point(|&a| a <= az);
-            let (i0, i1) = if k == 0 { (na - 1, 0) } else if k == na { (na - 1, 0) } else { (k - 1, k) };
+            let (i0, i1) = if k == 0 || k == na { (na - 1, 0) } else { (k - 1, k) };
             let a0 = if k == 0 { self.az[na - 1] - 360.0 } else { self.az[i0] };
             let a1 = if k == na { self.az[0] + 360.0 } else { self.az[i1] };
             (i0, i1, ((az - a0) / (a1 - a0)).clamp(0.0, 1.0))
@@ -555,9 +555,9 @@ mod tests {
     fn diffuse_power_is_the_mean_square_of_the_table() {
         let b = synthetic();
         let p = b.diffuse_field_power();
-        for k in 0..8 {
+        for (k, &got) in p.0.iter().enumerate() {
             let bf = brute_force_mean_square(&b, k);
-            assert!(((p.0[k] as f64) / bf - 1.0).abs() < 2e-3, "band {k}: quadrature {} vs brute force {bf}", p.0[k]);
+            assert!(((got as f64) / bf - 1.0).abs() < 2e-3, "band {k}: quadrature {got} vs brute force {bf}");
         }
         // Analytic cross-check: ((1+cos t)/2)^2 averages to 1/3 over the sphere (exponent 1.0, band 5).
         assert!((p.0[5] - 1.0 / 3.0).abs() < 0.005, "{}", p.0[5]);

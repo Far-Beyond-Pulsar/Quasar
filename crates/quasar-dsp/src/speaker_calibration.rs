@@ -162,7 +162,7 @@ impl CalibrationConfig {
         for (i, c) in self.channels.iter().enumerate() {
             let bad = !(c.delay_samples.is_finite() && c.delay_samples >= 0.0)
                 || !(c.gain_db.is_finite() && (-60.0..=12.0).contains(&c.gain_db))
-                || c.highpass_hz.map_or(false, |h| !(h.is_finite() && (10.0..=500.0).contains(&h)))
+                || c.highpass_hz.is_some_and(|h| !(h.is_finite() && (10.0..=500.0).contains(&h)))
                 || c.eq.iter().any(|b| match *b {
                     EqBand::Off => false,
                     EqBand::Peaking { hz, q, gain_db } => {
@@ -353,12 +353,11 @@ impl SpeakerCalibration {
         let n = buf.samples() as usize;
         let ch = self.chans.len().min(buf.channels() as usize);
         let (fading, pos0, len) = (self.fading, self.fade_pos, self.fade_len);
-        for c in 0..ch {
-            let st = &mut self.chans[c];
+        for (c, st) in self.chans.iter_mut().take(ch).enumerate() {
             let x = buf.channel_mut(c as u16);
             if fading {
-                for i in 0..n {
-                    st.line.push(x[i]);
+                for (i, s) in x[..n].iter_mut().enumerate() {
+                    st.line.push(*s);
                     let w = ((pos0 as usize + i + 1) as f32 / len as f32).min(1.0);
                     let yn = {
                         let d = st.line.tap(st.new.delay);
@@ -368,13 +367,13 @@ impl SpeakerCalibration {
                         let d = st.line.tap(st.old.delay);
                         st.old.tail(d)
                     };
-                    x[i] = yo + (yn - yo) * w;
+                    *s = yo + (yn - yo) * w;
                 }
             } else {
-                for i in 0..n {
-                    st.line.push(x[i]);
+                for s in &mut x[..n] {
+                    st.line.push(*s);
                     let d = st.line.tap(st.new.delay);
-                    x[i] = st.new.tail(d);
+                    *s = st.new.tail(d);
                 }
             }
         }
@@ -405,8 +404,8 @@ mod tests {
                 b.channel_mut(c as u16).copy_from_slice(chunk);
             }
             cal.process(&mut b);
-            for c in 0..chans {
-                out[c].extend_from_slice(b.channel(c as u16));
+            for (c, to) in out.iter_mut().enumerate() {
+                to.extend_from_slice(b.channel(c as u16));
             }
         }
         out
@@ -502,8 +501,7 @@ mod tests {
         assert!((g_lo + 4.0).abs() < 0.3, "{g_lo}");
         assert!((g_hi - 3.0).abs() < 0.4, "{g_hi}");
         // High-pass: -3 dB at the corner, flat above.
-        let mut c = ChannelCalibration::default();
-        c.highpass_hz = Some(100.0);
+        let c = ChannelCalibration { highpass_hz: Some(100.0), ..ChannelCalibration::default() };
         let mut cal = SpeakerCalibration::new(SR, 1, 0.05).unwrap();
         cal.set_config(&CalibrationConfig { channels: vec![c], ramp_ms: 1.0 }).unwrap();
         let at_corner = sine_gain_db(&mut cal, 100.0);
@@ -522,9 +520,7 @@ mod tests {
         let mut y = Vec::new();
         for (blk, chunk) in x.chunks(256).enumerate() {
             if blk == 60 {
-                let mut c = ChannelCalibration::default();
-                c.delay_samples = 480.0;
-                c.gain_db = -10.0;
+                let mut c = ChannelCalibration { delay_samples: 480.0, gain_db: -10.0, ..ChannelCalibration::default() };
                 c.eq[0] = EqBand::Peaking { hz: 300.0, q: 2.0, gain_db: 6.0 };
                 cal.set_config(&CalibrationConfig { channels: vec![c], ramp_ms: 50.0 }).unwrap();
             }

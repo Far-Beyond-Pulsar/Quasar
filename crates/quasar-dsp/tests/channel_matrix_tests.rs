@@ -126,8 +126,8 @@ fn run(m: &mut ChannelMatrix, blocks: usize, mut fill: impl FnMut(usize, usize) 
             }
         }
         m.process(&input, &mut o);
-        for c in 0..nout {
-            out[c].extend_from_slice(&o.channel(c as u16)[..BLOCK]);
+        for (c, to) in out.iter_mut().enumerate() {
+            to.extend_from_slice(&o.channel(c as u16)[..BLOCK]);
         }
     }
     out
@@ -152,9 +152,9 @@ fn rendered_power_matches_the_matrix() {
         cache[c][t]
     });
     let in_rms = rms(&cache[0]);
-    for o in 0..2 {
+    for (o, channel) in y.iter().enumerate().take(2) {
         let want: f32 = (0..8).map(|i| m.gain(o, i).powi(2)).sum::<f32>().sqrt() * in_rms;
-        let got = rms(&y[o]);
+        let got = rms(channel);
         assert!((got / want - 1.0).abs() < 0.03, "output {o}: rms {got} vs {want}");
     }
     // The LFE (slot 3) is not in the stereo downmix at all.

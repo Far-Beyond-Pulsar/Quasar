@@ -57,17 +57,17 @@ fn sine_fractional_delay_matches_analytic_phase() {
     let mut dl = HermiteInterpolatingDelayLine::new(0.01, fs);
     let n = 400;
     let mut out = vec![0.0_f32; n];
-    for i in 0..n {
+    for (i, to) in out.iter_mut().enumerate() {
         dl.push((w * i as f64).sin() as f32);
-        out[i] = dl.tap(delay);
+        *to = dl.tap(delay);
     }
     // Estimate the phase offset over the last 200 samples by projecting the
     // output on sin/cos of the input frequency.
     let (mut s, mut c) = (0.0_f64, 0.0_f64);
-    for i in 100..n {
+    for (i, &v) in out.iter().enumerate().skip(100) {
         let ph = w * i as f64;
-        s += out[i] as f64 * ph.sin();
-        c += out[i] as f64 * ph.cos();
+        s += v as f64 * ph.sin();
+        c += v as f64 * ph.cos();
     }
     // out ~ sin(ph - w*delay) = sin(ph)cos(wd) - cos(ph)sin(wd)
     let measured = (-c).atan2(s);

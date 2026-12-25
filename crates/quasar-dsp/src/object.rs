@@ -179,7 +179,7 @@ impl ObjectMetadata {
             self.divergence_angle,
         ];
         let words = numbers.map(f32::to_bits).into_iter().chain([self.zones]);
-        for (to, word) in bytes[4..].chunks_exact_mut(4).zip(words) {
+        for (to, word) in bytes[4..].as_chunks_mut::<4>().0.iter_mut().zip(words) {
             to.copy_from_slice(&word.to_le_bytes());
         }
         bytes
