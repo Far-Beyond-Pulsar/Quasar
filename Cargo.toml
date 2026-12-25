@@ -5,6 +5,7 @@ members = [
     "crates/quasar-core",
     "crates/quasar-dsp",
     "crates/quasar-space",
+    "crates/quasar-voice",
 ]
 
 [workspace.package]

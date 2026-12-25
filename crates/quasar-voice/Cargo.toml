@@ -1,0 +1,17 @@
+[package]
+name = "quasar-voice"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+authors.workspace = true
+description = "Voice chat for Quasar: a microphone's sound cleaned and packed for a network, and played again whatever the network does to it"
+
+[dependencies]
+quasar-audio = { workspace = true }
+quasar-core = { workspace = true }
+# The Opus codec (RFC 6716), a port of libopus.
+opus1 = "0.3.0"
+# WebRTC's echo canceller, noise suppression, gain control and speech detector.
+sonora = "0.3.0"
+sonora-agc2 = "0.3.0"
+sonora-simd = "0.3.0"

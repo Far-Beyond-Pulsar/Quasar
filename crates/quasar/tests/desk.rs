@@ -5,7 +5,7 @@ use std::sync::Arc;
 use quasar_audio::desk::{amplitude, decibels};
 use quasar_audio::{
     BLOCK, Bus, BusControl, Change, Clip, Compressor, Desk, Duck, Mix, MixControl, Mixer,
-    MixerHandle, Placed, RATE, Range, Sound, Start, Voice, VoiceControl,
+    MixerHandle, Placed, RATE, Range, Sound, SpscConsumer, Start, Voice, VoiceControl,
 };
 
 /// A bus that changes nothing, and its control.
@@ -323,4 +323,23 @@ fn a_tap_hears_what_is_put_out() {
         .map(|[left, _]| left)
         .collect();
     assert_eq!(tapped, heard);
+}
+
+#[test]
+fn taps_hear_the_same_side_by_side() {
+    let (mut mixer, handle) = Mixer::new(8);
+    play(&handle, &tone(1000.0, 0.5), 0);
+    let mut block = |handle: &MixerHandle| {
+        let tap = handle.tap(BLOCK);
+        mixer.block();
+        tap.unwrap()
+    };
+    let mut first = block(&handle);
+    // As many as there is room for: those nobody holds make some.
+    (0..9).for_each(|_| drop(block(&handle)));
+    let mut second = block(&handle);
+    while first.pop().is_some() {}
+    let _third = block(&handle);
+    let all = |tap: &mut SpscConsumer<[f32; 2]>| std::iter::from_fn(|| tap.pop()).count();
+    assert_eq!([all(&mut first), all(&mut second)], [BLOCK; 2]);
 }

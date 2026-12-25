@@ -6,6 +6,7 @@
 //!   ([`SoundReader`]), always at the mixer's own rate ([`RATE`]).
 //! - [`mod@stream`]: a long sound's pieces on their way from the thread that
 //!   decodes them to the mixer.
+//! - [`live`]: sound that is made as it is heard.
 //! - [`reel`]: going through a sound at the speed it is played.
 //! - [`voice`]: one playing sound, and the handle ([`VoiceControl`]) the game
 //!   changes it through.
@@ -60,6 +61,7 @@ pub mod desk;
 pub mod fade;
 pub mod feed;
 pub mod head;
+pub mod live;
 pub mod loudness;
 pub mod mixer;
 pub mod output;
@@ -77,6 +79,7 @@ pub use decode::{Overview, SoundInfo, SoundReader};
 pub use desk::{Bus, BusControl, Change, Compressor, Desk, Duck, Mix, MixControl, Range, Tone};
 pub use fade::Fade;
 pub use feed::Feed;
+pub use live::Live;
 pub use loudness::{Loudness, Reading};
 pub use mixer::{Batch, Mixer, MixerHandle, MixerStats};
 pub use output::Output;

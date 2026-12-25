@@ -41,7 +41,7 @@ jobs:
         RUSTDOCFLAGS: -D warnings
 
   # `quasar-core` and `quasar-dsp` have not been through clippy's style lints yet: there only its
-  # errors fail. The toolchain is pinned: a new release's lints are taken up on purpose. `cargo fmt --check` covers the two crates that are formatted.
+  # errors fail. The toolchain is pinned: a new release's lints are taken up on purpose. `cargo fmt --check` covers the crates that are formatted.
   lint:
     runs-on: ubuntu-latest
     steps:
@@ -53,8 +53,8 @@ jobs:
     - name: Cache cargo
       uses: Swatinem/rust-cache@v2
     - name: Clippy (playback and propagation)
-      run: cargo clippy -p quasar-audio -p quasar-space --no-deps --all-targets -- -D warnings
+      run: cargo clippy -p quasar-audio -p quasar-space -p quasar-voice --no-deps --all-targets -- -D warnings
     - name: Clippy (everything)
       run: cargo clippy --workspace --all-targets
     - name: Format
-      run: cargo fmt -p quasar-audio -p quasar-space -- --check
+      run: cargo fmt -p quasar-audio -p quasar-space -p quasar-voice -- --check

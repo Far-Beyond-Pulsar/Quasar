@@ -32,6 +32,8 @@ pub const INAUDIBLE: f32 = 1.0e-4;
 /// How much louder an unheard sound must be to take a heard one's place, so
 /// two equal ones do not trade it every block.
 const TAKES_OVER: f32 = 1.25;
+/// How many can listen to what is put out at once ([`MixerHandle::tap`]).
+const MOST_TAPS: usize = 4;
 
 /// What the mixer works with that is made elsewhere. What it replaces goes
 /// back the same way, to be freed there.
@@ -178,9 +180,10 @@ impl MixerHandle {
         parts.set(Part::Stand(stand));
     }
 
-    /// The left and right samples put out from now on, for a meter: up to
-    /// `frames` of them wait to be taken, and what finds no room is lost. It
-    /// replaces the one before. `None` while nothing mixes.
+    /// The left and right samples put out from now on, for a meter, or to take
+    /// them out of what a microphone hears: up to `frames` of them wait to be
+    /// taken, and what finds no room is lost. There are four at once; one more
+    /// ends the first. `None` while nothing mixes.
     pub fn tap(&self, frames: usize) -> Option<SpscConsumer<[f32; 2]>> {
         let (tap, tapped) = spsc_channel(frames);
         let mut parts = self.parts();
@@ -270,7 +273,7 @@ pub struct Mixer {
     parts: SpscConsumer<Part>,
     replaced: SpscProducer<Part>,
     desk: Box<Desk>,
-    tap: Option<SpscProducer<[f32; 2]>>,
+    taps: [Option<SpscProducer<[f32; 2]>>; MOST_TAPS],
     shared: Arc<Shared>,
     voices: Vec<Voice>,
     /// By the place their voices' taps know them by.
@@ -334,7 +337,7 @@ impl Mixer {
             parts,
             replaced,
             desk: Box::new(Desk::new(Vec::new(), Vec::new(), Vec::new())),
-            tap: None,
+            taps: std::array::from_fn(|_| None),
             shared,
             voices: Vec::with_capacity(most_playing),
             feeds: Vec::with_capacity(most_playing),
@@ -357,7 +360,7 @@ impl Mixer {
         let began = Instant::now();
         self.play(true);
         self.limiter.process(&mut self.stand.out);
-        if let Some(tap) = &mut self.tap {
+        for tap in self.taps.iter_mut().flatten() {
             let [left, right] = self.stand.folded();
             for (left, right) in left.into_iter().zip(right) {
                 let _ = tap.push([left, right]);
@@ -395,7 +398,13 @@ impl Mixer {
                     Some(Part::Desk(std::mem::replace(&mut self.desk, desk)))
                 }
                 Part::Stand(stand) => self.next.replace(stand).map(Part::Stand),
-                Part::Tap(tap) => self.tap.replace(tap).map(Part::Tap),
+                Part::Tap(tap) => {
+                    let is_free = |tap: &Option<SpscProducer<_>>| {
+                        tap.as_ref().is_none_or(SpscProducer::is_abandoned)
+                    };
+                    let free = self.taps.iter().position(is_free).unwrap_or(0);
+                    self.taps[free].replace(tap).map(Part::Tap)
+                }
             };
             if let Some(before) = before {
                 // There is room: it was looked for.
