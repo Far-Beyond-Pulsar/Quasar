@@ -400,7 +400,9 @@ impl Search {
                 if root.far + length(sub(nearest(root.at, &door.ends), root.at)) > self.reach {
                     continue;
                 }
-                let shut = beam.shut + self.shut.loss(door_id)[1] * DETOUR;
+                let middle = between(seen.part[0], seen.part[1], 0.5);
+                let taken = self.shut.loss(door_id)[1] + self.across(map, &beam, middle)[1];
+                let shut = beam.shut + taken * DETOUR;
                 let far = root.far + shut;
                 let reached = &mut known.doors[door_id as usize];
                 if reached.is_shorter(&root, far, &door.ends, &seen.part) {
@@ -538,6 +540,9 @@ impl Search {
             let is_seen = beam.sides.is_none_or(|sides| is_between(sides, to));
             let far = root.far + length(to);
             let mut way = (far + beam.shut, *id);
+            if is_seen {
+                way.0 += self.across(map, beam, plan)[1] * DETOUR;
+            }
             if is_seen && far <= self.reach {
                 for best in &mut tried {
                     if way.0 < best.0 {
@@ -609,6 +614,24 @@ impl Search {
         around.and(&through, map.world(self.listener))
     }
 
+    /// Decibels that what stands across the box of `beam` takes on the
+    /// straight way from its root to `exit`, in or at the edge of that box.
+    fn across(&self, map: &Map, beam: &Beam, exit: Plan) -> [f32; 3] {
+        if !self.shut.has_screens() {
+            return [0.0; 3];
+        }
+        let root = self.roots[beam.root as usize].at;
+        let entry = match beam.door {
+            NONE => root,
+            door => between(
+                exit,
+                root,
+                crossing(exit, root, &map.doors[door as usize].ends),
+            ),
+        };
+        self.shut.across(beam.room, entry, exit)
+    }
+
     /// The way from the listener along `beam` to `end`, taut: the openings
     /// and corners before it in order, unrolled onto one plane so that only
     /// heights are left to find.
@@ -623,13 +646,18 @@ impl Search {
             let line = sub(root.at, target);
             let plan = length(line);
             let mut last = at;
+            // Where it leaves each box.
+            let mut exit = target;
             while last != NONE {
                 let beam = &self.beams[last as usize];
+                let across = self.across(map, beam, exit);
+                shut = [0, 1, 2].map(|band| shut[band] + across[band]);
                 if beam.door != NONE {
                     let door = &map.doors[beam.door as usize];
                     let taken = self.shut.loss(beam.door);
                     shut = [0, 1, 2].map(|band| shut[band] + taken[band]);
                     let t = crossing(target, root.at, &door.ends);
+                    exit = between(target, root.at, t);
                     gates.push(Gate {
                         along: along + t * plan,
                         low: door.low,

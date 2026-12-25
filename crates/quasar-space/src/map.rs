@@ -159,7 +159,7 @@ impl Map {
 
     /// The room at the height `y` of a column of the map's frame, and how far
     /// up or down it is.
-    fn column_room(&self, column: [i32; 2], y: f32) -> Option<(u32, f32)> {
+    pub(crate) fn column_room(&self, column: [i32; 2], y: f32) -> Option<(u32, f32)> {
         let (first, tile, [x, z]) = self.column(column)?;
         let (open, off) = tile.at(x, z, y)?;
         Some((first + open, off))

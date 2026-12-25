@@ -8,7 +8,8 @@
 //! ([`Search::hear`]), so what it costs does not grow with the sounds.
 //!
 //! Doors and gates move, and the space is not cut again for them: which
-//! openings they shut, and how far, is a [`Shut`]'s to say.
+//! openings they shut, and how far, is a [`Shut`]'s to say. One across a
+//! corridor needs no frame to shut it.
 //!
 //! What comes through a wall is as its [`Stuff`] and how thick it is say. One
 //! too thin for the boxes to see stands in them as a [`Panel`].
