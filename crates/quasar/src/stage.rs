@@ -5,10 +5,13 @@
 use std::f32::consts::{FRAC_1_SQRT_2, FRAC_PI_4, SQRT_2, TAU};
 
 use quasar_dsp::AudioBuffer;
+use quasar_dsp::ambisonics::{AmbisonicDecoder, MAX_CHANNELS, MAX_ORDER, channels};
 use quasar_dsp::layout::{SpeakerLayout, layout_lfe, layout_panner, layout_positions};
+use quasar_dsp::object::spread_gains;
 use quasar_dsp::vbap::{VbapPanner, ramp_add};
 
 use crate::BLOCK;
+use crate::field::Field;
 use crate::head::{self, Head, SPEAKERS};
 use crate::wave::{AROUND, Wave};
 
@@ -87,9 +90,8 @@ impl Surround {
 
 /// The most speakers a [`Stage`] has.
 pub const MOST_SPEAKERS: usize = 20;
-/// The most of them that share a sound: under the listener, where a room has
-/// none, it is on all around.
-const SHARES: usize = 9;
+/// The most of them that share a sound: a spread one is on all of them.
+const SHARES: usize = SPEAKERS;
 
 /// How loud a sound is, and where it comes from.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -211,6 +213,9 @@ impl Trail {
 /// device plays.
 pub(crate) struct Stand {
     around: Around,
+    /// What decodes a sound field of each order to the speakers around, from
+    /// the first order on, and what its shares are times. Empty without any.
+    fields: Vec<(AmbisonicDecoder, f32)>,
     /// The last block, for each channel of the device.
     pub out: AudioBuffer,
 }
@@ -227,6 +232,9 @@ enum Around {
 struct Ring {
     panner: VbapPanner,
     echo: &'static [usize],
+    /// Where each of them is, and which play the bass.
+    positions: Vec<[f32; 3]>,
+    bass: Vec<usize>,
     /// How loud each of them is on the left and the right.
     loudness: [[f32; 2]; AROUND],
 }
@@ -239,6 +247,8 @@ struct Listener {
     between: Box<[[f32; NEAR]; FINE]>,
     /// When each ear gets what the speakers of [`ECHO`] play.
     echo: [[u16; 2]; ECHO.len()],
+    /// When each ear gets what each of the speakers plays.
+    speaker_delays: [[u16; 2]; SPEAKERS],
     loudness: [[f32; 2]; AROUND],
 }
 
@@ -262,6 +272,8 @@ impl Ring {
         Self {
             panner: layout_panner(&layout),
             echo: surround.echo(),
+            positions,
+            bass: bass.to_vec(),
             loudness,
         }
     }
@@ -278,6 +290,7 @@ impl Listener {
             panner: VbapPanner::new(&speakers, &[]),
             between: Box::new(std::array::from_fn(between)),
             echo: ECHO.map(|speaker| fine(head.delays(speakers[usize::from(speaker)]))),
+            speaker_delays: speakers.map(|speaker| fine(head.delays(speaker))),
             loudness,
             head,
         }
@@ -299,6 +312,7 @@ impl Stand {
             Stage::Headphones => (Around::Head(Box::new(Listener::new())), 2),
         };
         Self {
+            fields: field_decoders(&around),
             around,
             out: AudioBuffer::new(channels as u16, BLOCK as u16),
         }
@@ -308,8 +322,10 @@ impl Stand {
         !matches!(self.around, Around::Nothing)
     }
 
-    /// Where a sound that comes from `to` goes.
-    pub fn spot(&self, to: [f32; 3]) -> Spot {
+    /// Where a sound that comes from `to` goes, widened by `spread`: 0 is a
+    /// point, 1 all around.
+    pub fn spot(&self, to: [f32; 3], spread: f32) -> Spot {
+        let spread = if spread > 0.0 { spread.min(1.0) } else { 0.0 };
         let far = to.iter().map(|side| side * side).sum::<f32>().sqrt();
         if !far.is_finite() || far < 1e-4 {
             return Spot {
@@ -323,8 +339,13 @@ impl Stand {
                 let angle = (pan + 1.0) * FRAC_PI_4;
                 // Scaled so that one in the middle is as loud as one with no
                 // place.
+                let mut ears = [angle.cos() * SQRT_2, angle.sin() * SQRT_2];
+                if spread > 0.0 {
+                    // Towards the same in both, at the same power.
+                    ears = ears.map(|ear| ((1.0 - spread) * ear * ear + spread).sqrt());
+                }
                 return Spot {
-                    ears: [angle.cos() * SQRT_2, angle.sin() * SQRT_2],
+                    ears,
                     ..Spot::default()
                 };
             }
@@ -335,15 +356,17 @@ impl Stand {
         let there = far.min(1.0);
         let mut gains = [0.0; SPEAKERS];
         let gains = &mut gains[..panner.num_outputs()];
-        let up = to[1].clamp(-1.0, 1.0).asin();
-        panner.gains(to[0].atan2(-to[2]), up, gains);
+        spread_gains(panner, to, spread, gains);
         let mut spot = Spot {
             ears: [1.0 - there; 2],
             ..Spot::default()
         };
         let scale = match &self.around {
             Around::Head(listener) => {
-                spot.delays = fine(listener.head.delays(to));
+                let delays = listener.head.delays(to);
+                // All around there is no side that hears it first.
+                let middle = 0.5 * (delays[0] + delays[1]);
+                spot.delays = fine(delays.map(|delay| delay + (middle - delay) * spread));
                 // Its speakers say nearly the same, so they add up as
                 // amplitudes do.
                 there / gains.iter().sum::<f32>().max(1e-6)
@@ -381,6 +404,64 @@ impl Stand {
                     listener.delayed(samples, (from, to), ear, delayed, spare);
                     for (speaker, gains) in on {
                         wave.add_around(ear * SPEAKERS + speaker, delayed, *gains);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Add the block of an ambisonic sound `field` to `wave`, going from one
+    /// level to another. `spare` is room to work in.
+    pub(crate) fn play_field(
+        &self,
+        wave: &mut Wave,
+        field: &mut Field,
+        [from, to]: [f32; 2],
+        spare: &mut [f32; BLOCK],
+    ) {
+        if let Around::Nothing = self.around {
+            // Two subcardioids to the sides: ahead is as loud in both as a
+            // sound with no place. The first channel is all around, the
+            // second is to the left.
+            let (all, left) = (&field.channels[0], &field.channels[1]);
+            for (ear, side) in [SQRT_2 - 1.0, 1.0 - SQRT_2].into_iter().enumerate() {
+                for ((out, all), left) in spare.iter_mut().zip(all).zip(left) {
+                    *out = all + side * left;
+                }
+                wave.add_ear(ear, spare, [from, to]);
+            }
+            return;
+        }
+        let Some((decoder, scale)) = self.fields.get(field.order - 1) else {
+            return;
+        };
+        let count = decoder.num_outputs();
+        let mut signals = field.channels.iter();
+        let input: [&[f32]; MAX_CHANNELS] =
+            std::array::from_fn(|_| signals.next().map_or(&[][..], |signal| &signal[..]));
+        let mut speakers = field.speakers.iter_mut();
+        let mut out: [&mut [f32]; SPEAKERS] = std::array::from_fn(|_| {
+            speakers
+                .next()
+                .map_or_else(Default::default, |speaker| &mut speaker[..])
+        });
+        decoder.decode(&input[..field.channels.len()], &mut out[..count]);
+        let gains = (from * scale, to * scale);
+        for (at, (block, past)) in field.speakers.iter().zip(field.past.iter_mut()).enumerate() {
+            if at >= count {
+                break;
+            }
+            match &self.around {
+                Around::Nothing => {}
+                Around::Room(_) => wave.add_around(at, block, gains),
+                Around::Head(listener) => {
+                    let mut samples = [0.0; PAST + BLOCK];
+                    samples[..PAST].copy_from_slice(past);
+                    samples[PAST..].copy_from_slice(block);
+                    past.copy_from_slice(&block[BLOCK - PAST..]);
+                    for (ear, delay) in listener.speaker_delays[at].into_iter().enumerate() {
+                        listener.delay(&samples, delay, spare);
+                        wave.add_around(ear * SPEAKERS + at, spare, gains);
                     }
                 }
             }
@@ -465,6 +546,34 @@ impl Stand {
         }
         folded
     }
+}
+
+/// A decoder of each order for the speakers `around`, and what brings what it
+/// gives to the loudness of a sound at one place ([`Stand::spot`]). Allocates.
+fn field_decoders(around: &Around) -> Vec<(AmbisonicDecoder, f32)> {
+    let (positions, bass) = match around {
+        Around::Nothing => return Vec::new(),
+        Around::Room(ring) => (ring.positions.clone(), ring.bass.clone()),
+        Around::Head(_) => (head::speakers().to_vec(), Vec::new()),
+    };
+    (1..=MAX_ORDER)
+        .map(|order| {
+            let decoder = AmbisonicDecoder::new(order, &positions, &bass);
+            let scale = match around {
+                Around::Head(_) => {
+                    // Its speakers add up as amplitudes do: what they get of
+                    // the channel that is all around is 1 in all.
+                    let mut all = vec![0.0; channels(order)];
+                    all[0] = 1.0;
+                    let mut gains = vec![0.0; positions.len()];
+                    decoder.gains(&all, &mut gains);
+                    gains.iter().sum::<f32>().abs().max(1e-6).recip()
+                }
+                _ => SQRT_2,
+            };
+            (decoder, scale)
+        })
+        .collect()
 }
 
 /// The block at the end of `samples`.

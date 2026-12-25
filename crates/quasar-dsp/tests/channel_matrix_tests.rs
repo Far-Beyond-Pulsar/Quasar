@@ -78,7 +78,7 @@ fn identity_for_identical_layouts_and_errors_for_unsupported_conversions() {
         }
     }
     assert!(ChannelMatrix::new(0, 2, SR, 10.0).is_err());
-    assert!(ChannelMatrix::new(2, 33, SR, 10.0).is_err());
+    assert!(ChannelMatrix::new(2, 65, SR, 10.0).is_err());
     let mut m = ChannelMatrix::new(2, 2, SR, 10.0).unwrap();
     assert_eq!(m.set_matrix(&[1.0; 3]), Err(MatrixError::BadShape { given: 3, expected: 4 }));
     assert!(format!("{}", MatrixError::BadShape { given: 3, expected: 4 }).contains("expected 4"));

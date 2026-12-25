@@ -13,17 +13,18 @@ device, no thread of its own.
 
 | Crate | What it is |
 |---|---|
-| `quasar-audio` (`crates/quasar`) | Playback: reads WAV, Ogg Vorbis, MP3 and FLAC whole or as a stream, mixes thousands of voices of which the ones that matter are heard, buses with filters, compressor and ducking, the shared reverberation, early reflections, speakers up to 7.1 and 9.1.6, and headphones through a measured head |
+| `quasar-audio` (`crates/quasar`) | Playback: reads WAV, Ogg Vorbis, MP3 and FLAC whole or as a stream, mixes thousands of voices of which the ones that matter are heard, a spread per sound, buses with filters, compressor and ducking, the shared reverberation, early reflections, speakers up to 7.1 and 9.1.6, and headphones through a measured head |
 | `quasar-space` | Propagation: cuts a level's open space into boxes, joins them at their openings, and finds the ways sound takes with one search from the listener. Doors, portals, what walls are made of, what a place echoes |
 | `quasar-voice` | Voice chat: a microphone's sound cleaned of echo and noise and packed with Opus while somebody speaks, and the listener's end that plays those packets evenly however late they come, and without those that are lost. The network is its owner's |
-| `quasar-dsp` | Signal processing: panning (VBAP, DBAP), the patch bay, the feedback delay network, the limiter and output safety, downmixes, bass management, speaker calibration, channel orders, delays, filters |
+| `quasar-dsp` | Signal processing: panning (VBAP, DBAP), object audio (spread, size, divergence, zones), ambisonics to order 7 (encode, rotate, AllRAD decode), the patch bay, the feedback delay network, the limiter and output safety, downmixes, bass management, speaker calibration, channel orders, delays, filters |
 | `quasar-core` | What needs no processing: octave bands, air absorption, distance curves, directional speakers (patterns, measured balloons), the wait-free queue |
 
 `quasar-audio` uses `quasar-dsp` and `quasar-core`, and `quasar-voice` gives it a player's speech as a `Sound::live`. `quasar-space` depends on nothing: its answers go into a voice as an
 `Air` and its `Thrown` reflections.
 
 Parts of `quasar-dsp` and `quasar-core` that playback does not use yet: DBAP, bass management, speaker calibration,
-channel orders, and directional speakers.
+directional speakers, ambisonics, and the object renderer (playback has the spread only,
+`VoiceControl::set_spread`).
 
 ## Playing a sound
 

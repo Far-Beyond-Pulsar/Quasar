@@ -15,6 +15,7 @@ use symphonia::core::meta::MetadataOptions;
 use symphonia::core::probe::Hint;
 
 use crate::clip::Seam;
+use crate::wide::{Opened, Wide};
 use crate::{Clip, Loudness, RATE, Reading};
 
 /// A file to read a sound from.
@@ -126,15 +127,25 @@ pub(crate) fn mixdown(channels: usize) -> Vec<[f32; 2]> {
 /// gives is at the file's rate; `Playback` and [`SoundReader::read_all`] bring it to the
 /// mixer's.
 pub struct SoundReader {
-    format: Box<dyn FormatReader>,
-    decoder: Box<dyn Decoder>,
-    track: u32,
+    source: Source,
     info: SoundInfo,
     /// Length in the file's own frames.
     file_frames: Option<u64>,
-    buffer: Option<SampleBuffer<f32>>,
     /// Frames still to drop after a seek landed before its target.
     skip: u64,
+}
+
+/// What reads the file.
+enum Source {
+    /// Symphonia, packet by packet.
+    Packets {
+        format: Box<dyn FormatReader>,
+        decoder: Box<dyn Decoder>,
+        track: u32,
+        buffer: Option<SampleBuffer<f32>>,
+    },
+    /// A WAV file of more channels than symphonia takes.
+    Wide(Wide),
 }
 
 impl SoundReader {
@@ -145,6 +156,13 @@ impl SoundReader {
             .seek(SeekFrom::End(0))
             .and_then(|len| file.seek(SeekFrom::Start(0)).map(|_| len))
             .ok();
+        // Looking at the header takes a file that can be gone back in.
+        if len.is_some() {
+            match Wide::open(file)? {
+                Opened::Wide(wide) => return Ok(Self::wide(wide)),
+                Opened::Other(other) => file = other,
+            }
+        }
         let source = File {
             file: Mutex::new(file),
             len,
@@ -175,20 +193,35 @@ impl SoundReader {
         let file_rate = params.sample_rate.ok_or("the file names no sample rate")?;
         let channels = params.channels.ok_or("the file names no channels")?;
         Ok(Self {
-            decoder: symphonia::default::get_codecs()
-                .make(&params, &DecoderOptions::default())
-                .map_err(|error| error.to_string())?,
-            track: track.id,
             info: SoundInfo {
                 channels: channels.count(),
                 file_rate,
                 frames: params.n_frames.map(|n| at_mixer_rate(n, file_rate)),
             },
             file_frames: params.n_frames,
-            buffer: None,
             skip: 0,
-            format,
+            source: Source::Packets {
+                decoder: symphonia::default::get_codecs()
+                    .make(&params, &DecoderOptions::default())
+                    .map_err(|error| error.to_string())?,
+                track: track.id,
+                buffer: None,
+                format,
+            },
         })
+    }
+
+    fn wide(wide: Wide) -> Self {
+        Self {
+            info: SoundInfo {
+                channels: wide.channels,
+                file_rate: wide.rate,
+                frames: Some(at_mixer_rate(wide.frames, wide.rate)),
+            },
+            file_frames: Some(wide.frames),
+            skip: 0,
+            source: Source::Wide(wide),
+        }
     }
 
     pub fn info(&self) -> SoundInfo {
@@ -198,15 +231,24 @@ impl SoundReader {
     /// Append the next frames to `out`, one list per channel. `false` at the
     /// end of the file.
     fn read(&mut self, out: &mut [Vec<f32>]) -> bool {
+        let (format, decoder, track, buffer_slot) = match &mut self.source {
+            Source::Packets {
+                format,
+                decoder,
+                track,
+                buffer,
+            } => (format, decoder, *track, buffer),
+            Source::Wide(wide) => return wide.read(out),
+        };
         loop {
             // A file cut short, or one whose format says no more, ends here.
-            let Ok(packet) = self.format.next_packet() else {
+            let Ok(packet) = format.next_packet() else {
                 return false;
             };
-            if packet.track_id() != self.track {
+            if packet.track_id() != track {
                 continue;
             }
-            let decoded = match self.decoder.decode(&packet) {
+            let decoded = match decoder.decode(&packet) {
                 Ok(decoded) => decoded,
                 // A damaged packet is passed over; the next one may be whole.
                 Err(Error::DecodeError(_) | Error::IoError(_)) => continue,
@@ -218,15 +260,15 @@ impl SoundReader {
             let spec = *decoded.spec();
             let capacity = decoded.capacity() as u64;
             let needed = decoded.capacity() * spec.channels.count();
-            if self.buffer.as_ref().is_none_or(|b| b.capacity() < needed) {
-                self.buffer = Some(SampleBuffer::new(capacity, spec));
+            if buffer_slot.as_ref().is_none_or(|b| b.capacity() < needed) {
+                *buffer_slot = Some(SampleBuffer::new(capacity, spec));
             }
-            let Some(buffer) = self.buffer.as_mut() else {
+            let Some(buffer) = buffer_slot.as_mut() else {
                 return false;
             };
             buffer.copy_interleaved_ref(decoded);
             let channels = spec.channels.count();
-            let samples = self.buffer.as_ref().map_or(&[][..], |b| b.samples());
+            let samples = buffer.samples();
             let frames = samples.len() / channels;
             let dropped = self.skip.min(frames as u64);
             self.skip -= dropped;
@@ -245,17 +287,28 @@ impl SoundReader {
 
     /// Continue from frame `frame` of the file (at the file's rate).
     fn seek(&mut self, frame: u64) -> Result<(), String> {
-        let sought = self
-            .format
+        let (format, decoder, track) = match &mut self.source {
+            Source::Packets {
+                format,
+                decoder,
+                track,
+                ..
+            } => (format, decoder, *track),
+            Source::Wide(wide) => {
+                wide.seek(frame);
+                return Ok(());
+            }
+        };
+        let sought = format
             .seek(
                 SeekMode::Accurate,
                 SeekTo::TimeStamp {
                     ts: frame,
-                    track_id: self.track,
+                    track_id: track,
                 },
             )
             .map_err(|error| error.to_string())?;
-        self.decoder.reset();
+        decoder.reset();
         self.skip = sought.required_ts.saturating_sub(sought.actual_ts);
         Ok(())
     }

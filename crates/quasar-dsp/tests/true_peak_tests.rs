@@ -6,7 +6,9 @@
 //! is validated against this reference instead.
 
 use quasar_dsp::audio_buffer::AudioBuffer;
-use quasar_dsp::limiter::{true_peak, OutputSafety, OutputSafetyConfig};
+use quasar_dsp::limiter::{
+    detector_true_peak, true_peak, true_peak_within, OutputSafety, OutputSafetyConfig,
+};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
@@ -114,7 +116,7 @@ fn detector_agrees_with_the_brute_force_reference() {
                     (0.9 * w * (2.0 * std::f64::consts::PI * f * i as f64 + ph).sin()) as f32
                 })
                 .collect();
-            let est = true_peak(&x) as f64;
+            let est = detector_true_peak(&x) as f64;
             let reference = reference_true_peak(&x, 600, 700);
             // Use the reference only where it is well settled (middle of the signal); the estimate
             // is over the whole signal, so compare against the analytic peak 0.9 as well.
@@ -131,9 +133,73 @@ fn detector_agrees_with_the_brute_force_reference() {
     let x: Vec<f32> = (0..1000).map(|i| (std::f64::consts::SQRT_2 * (std::f64::consts::FRAC_PI_2 * i as f64 + std::f64::consts::FRAC_PI_4).sin()) as f32).collect();
     let sample_peak = x.iter().fold(0.0f32, |m, v| m.max(v.abs()));
     assert!((sample_peak - 1.0).abs() < 1e-3);
-    let tp = true_peak(&x);
+    let tp = detector_true_peak(&x);
     eprintln!("fs/4 at 45 deg: sample peak {sample_peak:.4}, estimated true peak {tp:.4} (analytic 1.4142)");
     assert!((db(tp as f64) - db(2f64.sqrt())).abs() < 0.15, "tp {tp}");
+}
+
+/// Noise, clipped noise (a limiter's worst), something like music, and sines.
+fn measurement_corpus() -> Vec<(String, Vec<f32>)> {
+    let mut seed = 1u32;
+    let mut noise = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        (seed >> 8) as f32 / 8_388_608.0 - 1.0
+    };
+    let mut corpus = Vec::new();
+    for k in 0..4 {
+        corpus.push((format!("noise {k}"), (0..3000).map(|_| 0.5 * noise()).collect()));
+    }
+    for k in 0..4 {
+        let x = (0..3000).map(|_| (3.0 * noise()).clamp(-0.8, 0.8)).collect();
+        corpus.push((format!("clipped noise {k}"), x));
+    }
+    for k in 0..4 {
+        let phase = k as f32;
+        let x = (0..3000)
+            .map(|i| {
+                let t = i as f32;
+                let tones = 0.3 * (t * 0.031 + phase).sin() + 0.25 * (t * 0.57).sin() + 0.2 * (t * 1.9 + phase).sin();
+                (tones + 0.05 * noise()).clamp(-0.55, 0.55)
+            })
+            .collect();
+        corpus.push((format!("music-like {k}"), x));
+    }
+    for f in [0.02, 0.1, 0.25, 0.3, 0.4, 0.45, 0.48] {
+        let x = (0..1500)
+            .map(|i| (0.9 * (2.0 * std::f64::consts::PI * f * i as f64 + 0.7).sin()) as f32)
+            .collect();
+        corpus.push((format!("sine {f}"), x));
+    }
+    // What the engine puts out: loud material through its limiter.
+    let loud: Vec<f32> = (0..7000).map(|i| 1.6 * ((i as f32) * 0.21).sin() + 0.8 * noise()).collect();
+    let mut stage = OutputSafety::new(SR, OutputSafetyConfig { lookahead_ms: 1.0, ..OutputSafetyConfig::default() });
+    corpus.push(("limiter output".into(), run(&mut stage, &loud, 256)));
+    corpus
+}
+
+#[test]
+fn offline_true_peak_is_within_0_05_db_of_the_reference() {
+    for (name, x) in measurement_corpus() {
+        let d = db(true_peak(&x) as f64) - db(reference_true_peak(&x, 0, x.len()));
+        assert!(d.abs() < 0.05, "{name}: {d:+.3} dB");
+    }
+}
+
+#[test]
+fn a_slice_is_measured_without_its_cuts() {
+    for (name, x) in measurement_corpus() {
+        let (from, to) = (x.len() / 3, 2 * x.len() / 3);
+        let d = db(true_peak_within(&x, from..to) as f64) - db(reference_true_peak(&x, from, to));
+        assert!(d.abs() < 0.05, "{name}: {d:+.3} dB");
+    }
+    // Cut out of its material, a level stretch starts with a step, which overshoots.
+    let level = vec![0.869f32; 4000];
+    assert!(db(true_peak(&level) as f64) - db(0.869) > 0.5);
+    assert!((db(true_peak_within(&level, 1000..3000) as f64) - db(0.869)).abs() < 0.05);
+    assert_eq!(true_peak_within(&level, 4000..5000), 0.0);
+    assert_eq!(true_peak(&[]), 0.0);
 }
 
 #[test]
@@ -290,12 +356,13 @@ fn true_peak_and_dither_do_not_allocate() {
         }
     }
     st.process(&mut b);
+    // Made before counting: a buffer allocates when it is made or cloned, `copy_from` does not.
+    let mut b2 = b.clone();
     let before = ALLOCS.with(|c| c.get());
     for _ in 0..50 {
-        let mut b2 = b.clone();
+        b2.copy_from(&b);
         st.process(&mut b2);
     }
     let after = ALLOCS.with(|c| c.get());
-    // `AudioBuffer::clone` of a plain array does not allocate either.
     assert_eq!(after - before, 0);
 }

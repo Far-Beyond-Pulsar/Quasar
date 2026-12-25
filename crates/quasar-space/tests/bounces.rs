@@ -61,11 +61,43 @@ fn a_room_throws_back_the_exact_images() {
         assert!(found.is_sorted_by_key(|bounce| far(bounce.from, ear)));
         for (image, stuff) in images(sound) {
             let bounce = has(&found, image).unwrap_or_else(|| panic!("{image:?}: {found:?}"));
-            for (loss, taken) in bounce.loss.into_iter().zip(stuff.taken) {
-                assert!((loss + 10.0 * (1.0 - taken).log10()).abs() < 0.01);
+            for (loss, share) in bounce.loss.into_iter().zip(stuff.mirrored()) {
+                assert!((loss + 10.0 * share.log10()).abs() < 0.01);
             }
         }
     }
+}
+
+/// A rough wall mirrors that much less as it scatters, and takes no more: the
+/// echo of the place has what it scatters.
+#[test]
+fn a_rough_wall_splits_what_it_throws_back() {
+    let smooth = Stuff {
+        scattered: [0.0; 3],
+        ..Stuff::WOOD
+    };
+    let rough = Stuff {
+        scattered: [0.2, 0.5, 0.8],
+        ..smooth
+    };
+    let of = |stuff| map_of(stuff, |x, z| (!is_in_room(x, z)).then_some(stuff), []);
+    let (smooth, rough_map) = (of(smooth), of(rough));
+    let (ear, sound) = ([22.0, EARS, 23.0], [26.0, 1.2, 25.0]);
+    let (before, after) = (
+        bounces(&smooth, ear, sound),
+        bounces(&rough_map, ear, sound),
+    );
+    assert_eq!((before.len(), after.len()), (6, 6));
+    for (before, after) in before.iter().zip(&after) {
+        for band in 0..3 {
+            let left = 10f32.powf((before.loss[band] - after.loss[band]) / 10.0);
+            let scattered = rough.scattered[band];
+            assert!((left - (1.0 - scattered)).abs() < 1e-4, "{band}: {left}");
+        }
+    }
+    let place = |map: &Map| map.place(&Shut::default(), ear).unwrap();
+    assert_eq!(place(&smooth).decay(), place(&rough_map).decay());
+    assert_eq!(place(&smooth).fill(), place(&rough_map).fill());
 }
 
 /// As one walks, a bounce stays where it is until its wall ends.
@@ -147,7 +179,7 @@ fn a_slanted_screen_is_a_mirror() {
             let image = place(at(1.0, -2.0 * side));
             let found = bounces(&map, place(at(-1.0, 1.5 * side)), sound);
             let bounce = has(&found, image).unwrap_or_else(|| panic!("{turn}: {found:?}"));
-            let glass = -10.0 * (1.0 - Stuff::GLASS.taken[1]).log10();
+            let glass = -10.0 * Stuff::GLASS.mirrored()[1].log10();
             assert!((bounce.loss[1] - glass).abs() < 0.01);
             // Past its end.
             let sound = place(at(9.0, 2.0 * side));
@@ -169,7 +201,7 @@ fn triangles_make_one_wall() {
         |_, _| None,
         [half([a, b, c, c]), half([a, c, d, d])],
     );
-    let wood = -10.0 * (1.0 - Stuff::WOOD.taken[1]).log10();
+    let wood = -10.0 * Stuff::WOOD.mirrored()[1].log10();
     for step in 0..40 {
         let x = 22.0 + f64::from(step) * 0.1;
         let found = bounces(&map, [x - 1.0, EARS, 24.0], [x + 1.0, EARS, 24.0]);

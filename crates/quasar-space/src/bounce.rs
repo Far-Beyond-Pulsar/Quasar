@@ -5,7 +5,9 @@
 //! from the sound's image behind it (Allen and Berkley, "Image Method for
 //! Efficiently Simulating Small-Room Acoustics", 1979). One bounce is kept of
 //! each. The next ones come too close together to tell apart, and are the
-//! echo's.
+//! echo's. So is what a rough wall scatters ([`Stuff::scattered`]): the
+//! mirrored part is quieter by it, and a game that takes its bounces out of
+//! the echo's loudness leaves that much more in the echo.
 
 use crate::map::Map;
 use crate::search::Search;
@@ -18,7 +20,7 @@ pub struct Bounce {
     /// Where it seems to come from, as far away as its way is long. It stays
     /// there while the listener moves.
     pub from: [f64; 3],
-    /// Decibels that the wall takes, and what is not wall
+    /// Decibels that the wall takes and scatters, and what is not wall
     /// ([`BANDS`](crate::BANDS)).
     pub loss: [f32; 3],
 }
@@ -142,8 +144,8 @@ impl Search {
                 from: map.world(found.image),
                 loss: found
                     .stuff
-                    .taken
-                    .map(|taken| part - 10.0 * (1.0 - taken).max(1e-3).log10()),
+                    .mirrored()
+                    .map(|share| part - 10.0 * share.max(1e-3).log10()),
             }
         };
         found.into_iter().map(bounce).collect()

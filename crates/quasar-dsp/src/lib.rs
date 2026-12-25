@@ -1,6 +1,7 @@
 //! Quasar's signal processing: panning, routing, reverberation, output safety, speaker setup.
 //! Nothing here allocates, locks or waits once it is made.
 
+pub mod ambisonics;
 pub mod audio_buffer;
 pub mod bass_management;
 pub mod biquad;
@@ -11,6 +12,7 @@ pub mod fractional_delay;
 pub mod late_reverb;
 pub mod layout;
 pub mod limiter;
+pub mod object;
 pub mod patch_bay;
 pub mod speaker_calibration;
 pub mod vbap;

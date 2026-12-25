@@ -1,8 +1,10 @@
 //! The mix as a device takes it: at its rate, for its channels, in pieces of
 //! any size.
 
+use std::time::Duration;
+
 use crate::resampler::PolyphaseResampler;
-use quasar_dsp::set_flush_to_zero;
+use quasar_dsp::{ChannelRemap, set_flush_to_zero};
 
 use crate::stage::MOST_SPEAKERS;
 use crate::{BLOCK, Mixer, RATE};
@@ -21,6 +23,9 @@ pub struct Output {
     block: Box<Frames>,
     used: usize,
     begun: bool,
+    /// Which speaker each of the device's channels is, where that is not the
+    /// mixer's own order.
+    order: Option<ChannelRemap>,
 }
 
 impl Output {
@@ -34,7 +39,31 @@ impl Output {
             block: Box::new([[0.0; BLOCK]; MOST_SPEAKERS]),
             used: BLOCK,
             begun: false,
+            order: None,
         }
+    }
+
+    /// Give the device's channels the speakers `order` says. `false`, and
+    /// nothing changes, when it is for another number of channels.
+    pub fn set_order(&mut self, order: ChannelRemap) -> bool {
+        let fits = order.channels() == self.channels;
+        if fits {
+            self.order = (!order.is_identity()).then_some(order);
+        }
+        fits
+    }
+
+    /// How long after the first frame the next [`fill`](Self::fill) writes a
+    /// sound that is started now begins: what is mixed and not yet given out,
+    /// and what the mixer's limiter holds back. The device's own buffer comes
+    /// on top; its owner knows that (the stream's timestamps say it).
+    pub fn latency(&self, mixer: &Mixer) -> Duration {
+        let resampling = self
+            .resampler
+            .as_ref()
+            .map_or(0.0, PolyphaseResampler::buffered_frames);
+        let frames = (BLOCK - self.used) as f64 + resampling + mixer.latency_frames() as f64;
+        Duration::from_secs_f64(frames / f64::from(RATE))
     }
 
     /// Fill `out` (the device's interleaved channels) with the next frames.
@@ -61,8 +90,13 @@ impl Output {
             }
             for (i, frame) in piece.chunks_mut(channels).enumerate() {
                 frame.fill(0.0);
-                for (out, samples) in frame.iter_mut().zip(&frames) {
-                    *out = samples.get(i).copied().unwrap_or(0.0);
+                for (at, out) in frame.iter_mut().enumerate() {
+                    let speaker = self
+                        .order
+                        .as_ref()
+                        .map_or(at, |order| order.engine_channel(at));
+                    let samples = frames.get(speaker);
+                    *out = samples.and_then(|s| s.get(i)).copied().unwrap_or(0.0);
                 }
             }
         }

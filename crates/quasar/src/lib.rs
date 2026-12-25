@@ -9,7 +9,7 @@
 //! - [`live`]: sound that is made as it is heard.
 //! - [`reel`]: going through a sound at the speed it is played.
 //! - [`voice`]: one playing sound, and the handle ([`VoiceControl`]) the game
-//!   changes it through.
+//!   changes it through. It may be an ambisonic one ([`Voice::ambisonic`]).
 //! - [`fade`]: how loud a sound is over time, besides where it is.
 //! - [`feed`]: one reading of a sound for several voices, each with a channel
 //!   of it.
@@ -60,6 +60,7 @@ pub mod decode;
 pub mod desk;
 pub mod fade;
 pub mod feed;
+mod field;
 pub mod head;
 pub mod live;
 pub mod loudness;
@@ -73,6 +74,7 @@ pub mod stream;
 pub mod thrown;
 pub mod voice;
 mod wave;
+mod wide;
 
 pub use clip::Clip;
 pub use decode::{Overview, SoundInfo, SoundReader};

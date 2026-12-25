@@ -24,7 +24,7 @@
 //! [`remove_source`](PatchBayNode::remove_source), the pull setters) and
 //! [`PatchBayNode::process`] never allocate, lock, or panic, so they may run on the audio thread.
 
-use crate::audio_buffer::AudioBuffer;
+use crate::audio_buffer::{AudioBuffer, DEFAULT_BLOCK_SIZE};
 
 /// Default attack/release ramp of a pull edit, in milliseconds.
 pub const DEFAULT_PULL_RAMP_MS: f32 = 15.0;
@@ -314,7 +314,13 @@ impl PatchBayNode {
     ) {
         for (bus, output) in self.outputs.iter_mut().zip(outputs) {
             output.clear();
-            let out_ch = output.channel_mut(0);
+            // A buffer of no channels has no storage, but the ramps still go on.
+            let mut none = [0.0; DEFAULT_BLOCK_SIZE];
+            let out_ch = if output.channels() == 0 {
+                &mut none[..usize::from(output.samples())]
+            } else {
+                output.channel_mut(0)
+            };
             let block = out_ch.len();
             for t in bus.taps.iter_mut() {
                 let src = sources

@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 use crate::fade::{Fade, FadeControl, Level};
 use crate::feed::{Feed, Tap, Tapped};
+use crate::field::{AHEAD, Field};
 use crate::reel::{READ, Reel, Sound};
 use crate::room::{Air, AirControl, Muffle, Room};
 use crate::stage::{Aim, Placed, Spot, Stand, Trail};
@@ -31,6 +32,9 @@ pub(crate) fn store(bits: &AtomicU32, value: f32) {
 pub struct VoiceControl {
     level: AtomicU32,
     to: [AtomicU32; 3],
+    spread: AtomicU32,
+    /// The rotation of an ambisonic sound field, row by row.
+    rotation: [AtomicU32; 9],
     air: AirControl,
     thrown: ThrownControl,
     pitch: AtomicU32,
@@ -59,6 +63,8 @@ impl VoiceControl {
         Arc::new(Self {
             level: AtomicU32::new(placed.level.to_bits()),
             to: placed.to.map(|side| AtomicU32::new(side.to_bits())),
+            spread: AtomicU32::new(0),
+            rotation: std::array::from_fn(|at| AtomicU32::new(AHEAD[at / 3][at % 3].to_bits())),
             air: AirControl::default(),
             thrown: ThrownControl::default(),
             pitch: AtomicU32::new(pitch.to_bits()),
@@ -88,6 +94,32 @@ impl VoiceControl {
             level: load(&self.level),
             to: [0, 1, 2].map(|side| load(&self.to[side])),
         }
+    }
+
+    /// How wide the sound is: 0, as it starts, is a point where it is placed,
+    /// 1 is all around. Its loudness stays the same.
+    pub fn set_spread(&self, spread: f32) {
+        store(&self.spread, spread);
+    }
+
+    /// Within 0 to 1.
+    pub fn spread(&self) -> f32 {
+        let spread = load(&self.spread);
+        if spread > 0.0 { spread.min(1.0) } else { 0.0 }
+    }
+
+    /// Turn an ambisonic sound ([`Voice::ambisonic`]) by `matrix`, a rotation
+    /// of `[right, up, back]` by rows. For a sound field that stays in the
+    /// world as the listener turns, this is the inverse (transpose) of the
+    /// listener's orientation. It goes there within a block.
+    pub fn set_rotation(&self, matrix: [[f32; 3]; 3]) {
+        for (bits, value) in self.rotation.iter().zip(matrix.as_flattened()) {
+            store(bits, *value);
+        }
+    }
+
+    pub fn rotation(&self) -> [[f32; 3]; 3] {
+        std::array::from_fn(|row| std::array::from_fn(|at| load(&self.rotation[3 * row + at])))
     }
 
     /// What is between the sound and the listener. Only a sound mixed to one
@@ -324,6 +356,8 @@ pub struct Voice {
     now: Moment,
     muffle: Muffle,
     trail: Trail,
+    /// For an ambisonic sound.
+    field: Option<Box<Field>>,
     /// The bus it is in: one it is to change is left silent first.
     pub(crate) bus: u32,
     /// Chosen to be heard.
@@ -340,6 +374,7 @@ struct Moment {
     level: f32,
     /// Where it comes from, and what that comes to.
     to: [f32; 3],
+    spread: f32,
     spot: Spot,
     air: Air,
     /// Fades as the voice is heard or no more.
@@ -381,6 +416,23 @@ impl Voice {
         Self::with(control, Source::Own(reel), start)
     }
 
+    /// A voice of an ambisonic sound: AmbiX (ACN channel order, SN3D) of an
+    /// order from 1 to 7, so 4, 9, 16 and so on up to 64 channels. It is
+    /// decoded to the speakers of the [`Stage`](crate::Stage), on headphones
+    /// to speakers around the head. It comes from all around, so where it is
+    /// [placed](VoiceControl::place) only sets its level; turn it with
+    /// [`VoiceControl::set_rotation`]. What is between a sound and the
+    /// listener, its walls and the room are not heard of it. `None` for a
+    /// sound with another number of channels.
+    pub fn ambisonic(control: Arc<VoiceControl>, sound: Sound, start: Start) -> Option<Self> {
+        let reel = Reel::new(sound, start.looping, start.from);
+        let field = Field::new(reel.channels())?;
+        Some(Self {
+            field: Some(Box::new(field)),
+            ..Self::with(control, Source::Own(reel), start)
+        })
+    }
+
     /// A voice that hears a feed with others.
     pub(crate) fn tapping(control: Arc<VoiceControl>, tap: Tap, start: Start) -> Self {
         Self::with(control, Source::Feed(Box::new(tap)), start)
@@ -392,12 +444,14 @@ impl Voice {
             now: Moment {
                 level: 0.0,
                 to: [0.0; 3],
+                spread: 0.0,
                 spot: Spot::default(),
                 air: Air::CLEAR,
                 heard: 0.0,
             },
             muffle: Muffle::default(),
             trail: Trail::default(),
+            field: None,
             bus: control.bus(),
             control,
             source,
@@ -474,7 +528,7 @@ impl Voice {
 
     /// Where it is on `stand`, which took another's place.
     pub(crate) fn stand_on(&mut self, stand: &Stand) {
-        self.now.spot = stand.spot(self.now.to);
+        self.now.spot = stand.spot(self.now.to, self.now.spread);
     }
 
     /// Play one block, added to `mix` when the voice is heard, and to what is
@@ -520,11 +574,13 @@ impl Voice {
             return Step::Unheard;
         }
         let placed = self.control.placed();
+        let spread = self.control.spread();
         if !self.begun {
             // The first block has nothing to come from.
             self.now.level = placed.level;
             self.now.to = placed.to;
-            self.now.spot = stand.spot(placed.to);
+            self.now.spread = spread;
+            self.now.spot = stand.spot(placed.to, spread);
             self.now.air = self.control.air();
             self.now.heard = if self.heard { 1.0 } else { 0.0 };
         }
@@ -539,6 +595,7 @@ impl Voice {
             },
             level: glide(from.level, placed.level),
             to: from.to,
+            spread: from.spread,
             spot: from.spot,
             heard: approach(
                 from.heard,
@@ -582,15 +639,22 @@ impl Voice {
         }
 
         // Only now: it is not looked for while nobody hears the sound.
-        if placed.to != from.to {
+        if placed.to != from.to || spread != from.spread {
             to.to = placed.to;
-            to.spot = stand.spot(placed.to);
+            to.spread = spread;
+            to.spot = stand.spot(placed.to, spread);
         }
 
         // The block as it is played, or nothing decoded here yet.
         let [left, right] = &mut scratch.ears;
         let played = match &mut self.source {
             Source::Own(reel) => reel.play(from.heard > 0.0).map(|turn| {
+                if let Some(field) = &mut self.field {
+                    for (channel, out) in field.channels.iter_mut().enumerate() {
+                        reel.copy(&turn, channel, out, &mut scratch.samples);
+                    }
+                    return (false, reel.at_end(), reel.runs_dry());
+                }
                 reel.copy(&turn, 0, left, &mut scratch.samples);
                 let is_stereo = reel.channels() == 2;
                 if is_stereo {
@@ -623,6 +687,24 @@ impl Voice {
             to.heard = 0.0;
         }
         let slope = self.level.play(position, first, pace);
+        if let Some(field) = &mut self.field {
+            if !slope.is_whole() {
+                field
+                    .channels
+                    .iter_mut()
+                    .for_each(|signal| slope.shape(signal));
+            }
+            field.turn(self.control.rotation());
+            let levels = [from.level * from.heard, to.level * to.heard];
+            stand.play_field(mix, field, levels, &mut scratch.delayed[0]);
+            self.begun = true;
+            self.now = to;
+            return if self.level.has_ended() || ends {
+                Step::Ended
+            } else {
+                Step::Mixed
+            };
+        }
         if !slope.is_whole() {
             slope.shape(left);
             if !is_mono {

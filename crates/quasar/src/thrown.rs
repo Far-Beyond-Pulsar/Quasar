@@ -189,7 +189,7 @@ impl Walls {
     /// Where all of it is on `stand`, which took another's place.
     pub fn stand_on(&mut self, stand: &Stand) {
         for ray in self.sounds.iter_mut().flat_map(|sound| &mut sound.rays) {
-            ray.spot = stand.spot(ray.to);
+            ray.spot = stand.spot(ray.to, 0.0);
         }
     }
 
@@ -259,7 +259,7 @@ impl Ray {
             }
             self.late = late;
             self.to = wanted.placed.to;
-            self.spot = stand.spot(self.to);
+            self.spot = stand.spot(self.to, 0.0);
             // What a sound was before it was heard was silent: nothing clicks.
             if self.air.is_none() {
                 self.level = wanted.placed.level;
@@ -282,7 +282,7 @@ impl Ray {
             to_air.high = glide(air.high, wanted.air.high);
             if self.to != wanted.placed.to {
                 self.to = wanted.placed.to;
-                self.spot = stand.spot(self.to);
+                self.spot = stand.spot(self.to, 0.0);
             }
         }
         self.level = approach(level, to_level, per_block(0.0));

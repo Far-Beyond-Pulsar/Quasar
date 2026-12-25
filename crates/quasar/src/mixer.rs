@@ -44,6 +44,9 @@ enum Part {
 }
 
 /// What plays, on its way to the mixer, and back when it has ended.
+// A voice is moved by value into the mixer's own list: boxed, it would be
+// freed on the audio thread.
+#[allow(clippy::large_enum_variant)]
 enum Item {
     Voice(Voice),
     /// With its voices on the way there, and after the last of them on the
@@ -380,6 +383,12 @@ impl Mixer {
     pub fn speaker(&self, at: usize) -> Option<&[f32]> {
         let out = &self.stand.out;
         (at < usize::from(out.channels())).then(|| out.channel(at as u16))
+    }
+
+    /// How many frames (at [`RATE`]) what [`block`](Self::block) gives lags
+    /// behind what was mixed: the output limiter looks that far ahead.
+    pub fn latency_frames(&self) -> usize {
+        self.limiter.latency_samples()
     }
 
     /// Let the time of one block pass with nothing heard: there is no device.

@@ -241,6 +241,12 @@ impl PolyphaseResampler {
         self.trim
     }
 
+    /// Input frames taken in that are yet to be heard: those from the next
+    /// output's time on.
+    pub fn buffered_frames(&self) -> f64 {
+        ((self.h0 + self.len as i64) as f64 - self.pos).max(0.0)
+    }
+
     /// Input time (input frames) of the next output frame.
     pub fn position(&self) -> f64 {
         self.pos

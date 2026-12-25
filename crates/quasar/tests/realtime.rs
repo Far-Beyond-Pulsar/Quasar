@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use quasar_audio::{
     Bus, BusControl, Change, Clip, Compressor, Desk, Feed, Mix, MixControl, Mixer, Output, Placed,
-    RATE, Range, Sound, Start, Thrown, Voice, VoiceControl,
+    RATE, Range, Sound, Stage, Start, Surround, Thrown, Voice, VoiceControl,
 };
 
 thread_local! {
@@ -132,4 +132,40 @@ fn mixing_never_calls_the_allocator() {
         assert_eq!(CALLS.take(), Some(0), "round {round}");
     }
     assert!(heard.is_some_and(|heard| !heard.is_empty()));
+}
+
+#[test]
+fn ambisonic_sounds_never_call_the_allocator() {
+    let (mut mixer, handle) = Mixer::new(64);
+    let wave = vec![0.05; RATE as usize / 20];
+    let third = Arc::new(Clip::new(&[&wave[..]; 16]));
+    let mut output = Output::new(48_000, 8);
+    let mut out = vec![0.0; 8 * 512];
+    let stages = [
+        Stage::Speakers,
+        Stage::Headphones,
+        Stage::Surround(Surround::Eight),
+    ];
+    for round in 0..120u32 {
+        if round % 40 == 0 {
+            handle.set_stage(stages[(round / 40) as usize]);
+        }
+        let control = VoiceControl::new(Placed::centred(0.5), 1.0, 1.0);
+        let start = Start {
+            looping: round % 3 == 0,
+            ..Start::default()
+        };
+        let sound = Sound::Clip(Arc::clone(&third));
+        let voice = Voice::ambisonic(Arc::clone(&control), sound, start).unwrap();
+        handle.play(voice);
+        let (sin, cos) = (round as f32 * 0.3).sin_cos();
+        control.set_rotation([[cos, 0.0, -sin], [0.0, 1.0, 0.0], [sin, 0.0, cos]]);
+        CALLS.set(Some(0));
+        output.fill(&mut mixer, &mut out);
+        assert_eq!(CALLS.take(), Some(0), "round {round}");
+        if round % 10 == 9 {
+            control.stop(0.0);
+        }
+        handle.sweep();
+    }
 }
