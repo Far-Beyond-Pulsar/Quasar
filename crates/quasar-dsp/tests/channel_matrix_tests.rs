@@ -30,7 +30,7 @@ fn quad_to_stereo_and_seven_one_to_five_one_coefficients() {
     assert_eq!(row(&g, 4, 1), &[0.0, 1.0, 0.0, K]);
 
     // 7.1 (FL FR C LFE BL BR SL SR) -> 5.1 (FL FR C LFE BL BR)
-    let g = downmix_gains(&SpeakerLayout::Surround714, &SpeakerLayout::Surround51).unwrap();
+    let g = downmix_gains(&SpeakerLayout::Surround71, &SpeakerLayout::Surround51).unwrap();
     assert_eq!(g.len(), 6 * 8);
     for o in 0..4 {
         let mut want = [0.0_f32; 8];
@@ -41,7 +41,7 @@ fn quad_to_stereo_and_seven_one_to_five_one_coefficients() {
     assert_eq!(row(&g, 8, 5), &[0.0, 0.0, 0.0, 0.0, 0.0, K, 0.0, K]);
 
     // 7.1 -> stereo is the product: FL 1, C K, BL K * K + SL K * K = 1/2 ...
-    let g = downmix_gains(&SpeakerLayout::Surround714, &SpeakerLayout::Stereo).unwrap();
+    let g = downmix_gains(&SpeakerLayout::Surround71, &SpeakerLayout::Stereo).unwrap();
     assert_eq!(g.len(), 2 * 8);
     let want_l = [1.0, 0.0, K, 0.0, 0.5, 0.0, 0.5, 0.0];
     for (a, b) in row(&g, 8, 0).iter().zip(&want_l) {
@@ -51,7 +51,7 @@ fn quad_to_stereo_and_seven_one_to_five_one_coefficients() {
 
 #[test]
 fn identity_for_identical_layouts_and_errors_for_unsupported_conversions() {
-    for (l, n) in [(SpeakerLayout::Stereo, 2), (SpeakerLayout::Quad, 4), (SpeakerLayout::Surround51, 6), (SpeakerLayout::Surround714, 8)] {
+    for (l, n) in [(SpeakerLayout::Stereo, 2), (SpeakerLayout::Quad, 4), (SpeakerLayout::Surround51, 6), (SpeakerLayout::Surround71, 8)] {
         assert_eq!(layout_channel_count(&l), n);
         let g = downmix_gains(&l, &l).unwrap();
         for o in 0..n {
@@ -65,7 +65,7 @@ fn identity_for_identical_layouts_and_errors_for_unsupported_conversions() {
     for (a, b) in [
         (SpeakerLayout::Stereo, SpeakerLayout::Surround51),
         (SpeakerLayout::Surround51, SpeakerLayout::Quad),
-        (SpeakerLayout::Surround714, SpeakerLayout::Quad),
+        (SpeakerLayout::Surround71, SpeakerLayout::Quad),
         (SpeakerLayout::Quad, SpeakerLayout::Surround51),
         (custom.clone(), SpeakerLayout::Stereo),
         (SpeakerLayout::Stereo, custom.clone()),
@@ -98,7 +98,7 @@ fn power_of_the_standard_downmixes() {
         assert!((m.input_power(i) - w).abs() < 1e-6);
     }
     // 7.1 -> 5.1: a rear / side surround alone loses 3 dB, the uncorrelated pair sums to unit power.
-    let m = ChannelMatrix::from_downmix(&SpeakerLayout::Surround714, &SpeakerLayout::Surround51, SR, 10.0).unwrap();
+    let m = ChannelMatrix::from_downmix(&SpeakerLayout::Surround71, &SpeakerLayout::Surround51, SR, 10.0).unwrap();
     for i in 0..8 {
         let want = if i >= 4 { 0.5 } else { 1.0 };
         assert!((m.input_power(i) - want).abs() < 1e-6, "7.1 input {i}");
@@ -141,7 +141,7 @@ fn rms(x: &[f32]) -> f32 {
 fn rendered_power_matches_the_matrix() {
     // Uncorrelated unit-variance noise in every channel: output power per channel = sum of
     // squared gains of its row.
-    let mut m = ChannelMatrix::from_downmix(&SpeakerLayout::Surround714, &SpeakerLayout::Stereo, SR, 10.0).unwrap();
+    let mut m = ChannelMatrix::from_downmix(&SpeakerLayout::Surround71, &SpeakerLayout::Stereo, SR, 10.0).unwrap();
     let mut rngs: Vec<Noise> = (0..8).map(|c| Noise(0x1234_5678 + 977 * c as u32)).collect();
     let mut cache = vec![Vec::new(); 8];
     let y = run(&mut m, 200, |c, t| {

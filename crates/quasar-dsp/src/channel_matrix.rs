@@ -64,7 +64,9 @@ pub fn layout_channel_count(layout: &SpeakerLayout) -> usize {
         SpeakerLayout::Stereo => 2,
         SpeakerLayout::Quad => 4,
         SpeakerLayout::Surround51 => 6,
-        SpeakerLayout::Surround714 => 8,
+        SpeakerLayout::Surround71 => 8,
+        SpeakerLayout::Surround916 => 16,
+        SpeakerLayout::Surround9164 => 20,
         SpeakerLayout::Custom { positions } => positions.len(),
     }
 }
@@ -114,11 +116,11 @@ pub fn downmix_gains(from: &SpeakerLayout, to: &SpeakerLayout) -> Result<Vec<f32
     let (nf, nt) = (layout_channel_count(from), layout_channel_count(to));
     let ident = |n: usize| (0..n * n).map(|i| if i % (n + 1) == 0 { 1.0 } else { 0.0 }).collect::<Vec<f32>>();
     match (from, to) {
-        (Stereo, Stereo) | (Quad, Quad) | (Surround51, Surround51) | (Surround714, Surround714) => Ok(ident(nf)),
-        (Surround714, Surround51) => Ok(M71_TO_51.to_vec()),
+        (Stereo, Stereo) | (Quad, Quad) | (Surround51, Surround51) | (Surround71, Surround71) => Ok(ident(nf)),
+        (Surround71, Surround51) => Ok(M71_TO_51.to_vec()),
         (Surround51, Stereo) => Ok(M51_TO_20.to_vec()),
         (Quad, Stereo) => Ok(MQUAD_TO_20.to_vec()),
-        (Surround714, Stereo) => Ok(matmul(&M51_TO_20, 2, 6, &M71_TO_51, 8)),
+        (Surround71, Stereo) => Ok(matmul(&M51_TO_20, 2, 6, &M71_TO_51, 8)),
         _ => Err(MatrixError::UnsupportedConversion { from_channels: nf, to_channels: nt }),
     }
 }

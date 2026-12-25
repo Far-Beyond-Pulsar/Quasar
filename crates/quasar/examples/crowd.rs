@@ -6,8 +6,8 @@
 //! Every bus filters, equalises and compresses what it holds. With `walls` 1
 //! every sound comes through one, into a room. With `shared` 8, every 8 of them
 //! are speakers of one file, each with a channel of it. With `stage` 1 all are
-//! around the listener, who turns, on headphones, and with 2 on 7.1 speakers. With
-//! `thrown` 16, seven walls throw back each of the first 16.
+//! around the listener, who turns, on headphones, with 2 on 7.1 speakers and with
+//! 3 on 9.1.6. With `thrown` 16, seven walls throw back each of the first 16.
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -55,7 +55,8 @@ fn main() {
     let stage = match args.next().unwrap_or(0) {
         0 => Stage::Speakers,
         1 => Stage::Headphones,
-        _ => Stage::Surround(Surround::Eight),
+        2 => Stage::Surround(Surround::Eight),
+        _ => Stage::Surround(Surround::Sixteen),
     };
     let thrown: usize = args.next().unwrap_or(0);
     // Where sound `n` is after `block` blocks.
