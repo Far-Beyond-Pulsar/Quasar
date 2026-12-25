@@ -422,12 +422,24 @@ impl Voice {
     /// to speakers around the head. It comes from all around, so where it is
     /// [placed](VoiceControl::place) only sets its level; turn it with
     /// [`VoiceControl::set_rotation`]. What is between a sound and the
-    /// listener, its walls and the room are not heard of it. `None` for a
-    /// sound with another number of channels.
-    pub fn ambisonic(control: Arc<VoiceControl>, sound: Sound, start: Start) -> Option<Self> {
+    /// listener, its walls and the room are not heard of it.
+    ///
+    /// # Errors
+    ///
+    /// Gives `sound` back, untouched, if it has another number of channels, or
+    /// if that is not [known](Sound::channels) yet: what the voice needs is
+    /// made here, for so many channels, as the mixer allocates nothing. A
+    /// stream has to be [fed](crate::StreamFeeder::feed) once before.
+    pub fn ambisonic(
+        control: Arc<VoiceControl>,
+        sound: Sound,
+        start: Start,
+    ) -> Result<Self, Box<Sound>> {
+        let Some(field) = sound.channels().and_then(Field::new) else {
+            return Err(Box::new(sound));
+        };
         let reel = Reel::new(sound, start.looping, start.from);
-        let field = Field::new(reel.channels())?;
-        Some(Self {
+        Ok(Self {
             field: Some(Box::new(field)),
             ..Self::with(control, Source::Own(reel), start)
         })

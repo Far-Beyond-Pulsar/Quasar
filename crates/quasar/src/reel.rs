@@ -23,6 +23,32 @@ impl Sound {
     pub fn live(source: impl Live + 'static) -> Self {
         Self::Live(Box::new(Playing::new(Box::new(source))))
     }
+
+    /// How many channels it has. `None` for a stream whose
+    /// [`StreamFeeder`](crate::StreamFeeder) has yet to
+    /// [`feed`](crate::StreamFeeder::feed) it: the file is not open.
+    pub fn channels(&self) -> Option<usize> {
+        match self {
+            Self::Clip(clip) => Some(clip.channels()),
+            Self::Stream(stream) => Some(stream.channels()).filter(|&count| count > 0),
+            Self::Live(_) | Self::Silence(_) => Some(1),
+        }
+    }
+}
+
+impl std::fmt::Debug for Sound {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let kind = match self {
+            Self::Clip(_) => "Clip",
+            Self::Stream(_) => "Stream",
+            Self::Live(_) => "Live",
+            Self::Silence(_) => "Silence",
+        };
+        let channels = self.channels();
+        f.debug_struct(kind)
+            .field("channels", &channels)
+            .finish_non_exhaustive()
+    }
 }
 
 /// The most frames of a sound one block reads: the fastest pitch, and one
@@ -163,12 +189,9 @@ impl Reel {
         self.position += BLOCK as f64 * f64::from(self.pace);
     }
 
+    /// 0 while a stream's file has yet to be opened.
     pub(crate) fn channels(&self) -> usize {
-        match &self.sound {
-            Sound::Clip(clip) => clip.channels(),
-            Sound::Stream(stream) => stream.channels(),
-            Sound::Live(_) | Sound::Silence(_) => 1,
-        }
+        self.sound.channels().unwrap_or(0)
     }
 
     /// Frames of the sound, when known.

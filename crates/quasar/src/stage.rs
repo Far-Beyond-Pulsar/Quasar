@@ -11,10 +11,10 @@ use quasar_dsp::layout::{SpeakerLayout, layout_lfe, layout_panner, layout_positi
 use quasar_dsp::object::spread_gains;
 use quasar_dsp::vbap::{VbapPanner, ramp_add};
 
-use crate::BLOCK;
 use crate::field::Field;
 use crate::head::{self, Head, SPEAKERS};
 use crate::wave::{AROUND, Wave, bits};
+use crate::{BLOCK, RATE};
 
 /// What the game is listened to with.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -270,6 +270,29 @@ const NEAR: usize = 8;
 /// Samples of what a sound was before a block that its delays reach back to.
 pub(crate) const PAST: usize = 64;
 
+// The head's filters are lined up in time: speakers that play the same add up
+// to their average rather than to their power, and their delays, which differ,
+// cancel high pitches out. What follows makes up for both.
+
+/// Hertz above which a wide sound is turned up on headphones.
+const WIDE_FROM: f32 = 1_500.0;
+/// What a sound all around gains above that: its speakers' filters average out
+/// to about 2.5 dB less than the sounds at each of them have.
+const WIDE_LIFT: f32 = 0.33;
+/// Hertz above which the speakers of a sound field all reach an ear at one
+/// time; below, each at its own, which is what tells the ears apart there.
+const TOGETHER_FROM: f32 = 700.0;
+/// Hertz above which a sound field is turned up, the more the lower its order:
+/// its speakers then say less of the same, and more of it cancels.
+const FIELD_FROM: f32 = 3_000.0;
+/// What it gains there, over its order plus one.
+const FIELD_LIFT: f32 = 0.4;
+
+/// The share of a new sample that a one-pole low-pass at `hertz` takes.
+fn pole(hertz: f32) -> f32 {
+    1.0 - (-TAU * hertz / RATE as f32).exp()
+}
+
 /// The shares of a sound at one direction.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Spot {
@@ -281,6 +304,9 @@ pub(crate) struct Spot {
     fed: u64,
     /// When each ear gets it, in [`FINE`] parts of a sample.
     delays: [u16; 2],
+    /// How much is added to what the speakers around the head get of it above
+    /// [`WIDE_FROM`], as a share of it.
+    lift: f32,
 }
 
 impl Default for Spot {
@@ -290,6 +316,7 @@ impl Default for Spot {
             around: [0.0; MOST_SPEAKERS],
             fed: 0,
             delays: [0; 2],
+            lift: 0.0,
         }
     }
 }
@@ -314,18 +341,25 @@ impl Aim<'_> {
 }
 
 /// The end of a sound's last block, for the ear that gets it later.
-pub(crate) struct Trail(Box<[f32; PAST]>);
+pub(crate) struct Trail {
+    past: Box<[f32; PAST]>,
+    /// The low-pass at [`WIDE_FROM`].
+    low: f32,
+}
 
 impl Default for Trail {
     fn default() -> Self {
-        Self(Box::new([0.0; PAST]))
+        Self {
+            past: Box::new([0.0; PAST]),
+            low: 0.0,
+        }
     }
 }
 
 impl Trail {
     /// Go on from the end of `block`.
     pub fn follow(&mut self, block: &[f32; BLOCK]) {
-        self.0.copy_from_slice(&block[BLOCK - PAST..]);
+        self.past.copy_from_slice(&block[BLOCK - PAST..]);
     }
 
     /// Add a block of a sound that comes from somewhere to `mix`, going from
@@ -345,9 +379,19 @@ impl Trail {
             return;
         }
         let mut samples = [0.0; PAST + BLOCK];
-        samples[..PAST].copy_from_slice(&*self.0);
+        samples[..PAST].copy_from_slice(&*self.past);
         samples[PAST..].copy_from_slice(block);
-        self.follow(block);
+        if let Around::Head(_) = stand.around {
+            // The low-pass runs for every sound, so that it has nothing to
+            // catch up with when one gets wider.
+            let share = pole(WIDE_FROM);
+            let step = (to.spot.lift - from.spot.lift) / BLOCK as f32;
+            for (i, sample) in samples[PAST..].iter_mut().enumerate() {
+                self.low += share * (*sample - self.low);
+                *sample += (from.spot.lift + step * (i + 1) as f32) * (*sample - self.low);
+            }
+        }
+        self.past.copy_from_slice(&samples[BLOCK..]);
         // The speakers it goes to, and those it comes from.
         let mut on = [(0, (0.0, 0.0)); MOST_SPEAKERS];
         let mut count = 0;
@@ -404,6 +448,8 @@ struct Listener {
     echo: [[u16; 2]; ECHO.len()],
     /// When each ear gets what each of the speakers plays.
     speaker_delays: [[u16; 2]; SPEAKERS],
+    /// The mean of those.
+    middle: u16,
     loudness: [[f32; 2]; AROUND],
 }
 
@@ -461,11 +507,15 @@ impl Listener {
         for (at, loudness) in loudness.iter_mut().take(2 * SPEAKERS).enumerate() {
             loudness[at / SPEAKERS] = head.loudness(at);
         }
+        let speaker_delays = speakers.map(|speaker| fine(head.delays(speaker)));
+        let all = speaker_delays.as_flattened().iter();
+        let middle = all.map(|&delay| u32::from(delay)).sum::<u32>() / (2 * SPEAKERS) as u32;
         Self {
             panner: VbapPanner::new(&speakers, &[]),
             between: Box::new(std::array::from_fn(between)),
             echo: ECHO.map(|speaker| fine(head.delays(speakers[usize::from(speaker)]))),
-            speaker_delays: speakers.map(|speaker| fine(head.delays(speaker))),
+            speaker_delays,
+            middle: middle as u16,
             loudness,
             head,
         }
@@ -544,6 +594,7 @@ impl Stand {
                 // All around there is no side that hears it first.
                 let middle = 0.5 * (delays[0] + delays[1]);
                 spot.delays = fine(delays.map(|delay| delay + (middle - delay) * spread));
+                spot.lift = WIDE_LIFT * spread;
                 // Its speakers say nearly the same, so they add up as
                 // amplitudes do.
                 there / gains.iter().sum::<f32>().max(1e-6)
@@ -626,20 +677,41 @@ impl Stand {
         });
         decoder.decode(&input[..field.channels.len()], &mut out[..count]);
         let gains = (from * scale, to * scale);
-        for (at, (block, past)) in field.speakers.iter().zip(field.past.iter_mut()).enumerate() {
-            if at >= count {
-                break;
+        match &self.around {
+            Around::Nothing => {}
+            Around::Room(_) => {
+                for (at, block) in field.speakers.iter().take(count).enumerate() {
+                    wave.add_around(at, block, gains);
+                }
             }
-            match &self.around {
-                Around::Nothing => {}
-                Around::Room(_) => wave.add_around(at, block, gains),
-                Around::Head(listener) => {
-                    let mut samples = [0.0; PAST + BLOCK];
-                    samples[..PAST].copy_from_slice(past);
-                    samples[PAST..].copy_from_slice(block);
-                    past.copy_from_slice(&block[BLOCK - PAST..]);
+            Around::Head(listener) => {
+                let (share, top_share) = (pole(TOGETHER_FROM), pole(FIELD_FROM));
+                let lift = FIELD_LIFT / (field.order + 1) as f32;
+                let speakers = field.speakers.iter().zip(field.ears.iter_mut());
+                for (at, (block, kept)) in speakers.take(count).enumerate() {
+                    // The block in two: below TOGETHER_FROM and the rest.
+                    let mut low = [0.0; PAST + BLOCK];
+                    let mut high = [0.0; PAST + BLOCK];
+                    low[..PAST].copy_from_slice(&kept.low);
+                    high[..PAST].copy_from_slice(&kept.high);
+                    let [first, second] = &mut kept.poles;
+                    let split = low[PAST..].iter_mut().zip(&mut high[PAST..]);
+                    for ((low, high), sample) in split.zip(block) {
+                        *first += share * (sample - *first);
+                        *second += share * (*first - *second);
+                        *low = *second;
+                        let rest = sample - *second;
+                        kept.top += top_share * (rest - kept.top);
+                        *high = rest + lift * (rest - kept.top);
+                    }
+                    kept.low.copy_from_slice(&low[BLOCK..]);
+                    kept.high.copy_from_slice(&high[BLOCK..]);
+                    listener.delay(&high, listener.middle, spare);
+                    for ear in 0..2 {
+                        wave.add_around(ear * SPEAKERS + at, spare, gains);
+                    }
                     for (ear, delay) in listener.speaker_delays[at].into_iter().enumerate() {
-                        listener.delay(&samples, delay, spare);
+                        listener.delay(&low, delay, spare);
                         wave.add_around(ear * SPEAKERS + at, spare, gains);
                     }
                 }
@@ -740,8 +812,11 @@ fn field_decoders(around: &Around) -> Vec<(AmbisonicDecoder, f32)> {
             let decoder = AmbisonicDecoder::new(order, &positions, &bass);
             let scale = match around {
                 Around::Head(_) => {
-                    // Its speakers add up as amplitudes do: what they get of
-                    // the channel that is all around is 1 in all.
+                    // Its speakers add up as amplitudes do, those of a sound
+                    // at one place as well as the channel that is all around,
+                    // of which they get 1 in all. That holds at every pitch
+                    // because high ones reach an ear from all of them at once
+                    // (TOGETHER_FROM).
                     let mut all = vec![0.0; channels(order)];
                     all[0] = 1.0;
                     let mut gains = vec![0.0; positions.len()];
