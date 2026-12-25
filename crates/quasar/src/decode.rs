@@ -110,7 +110,7 @@ pub(crate) fn mixdown(channels: usize) -> Vec<[f32; 2]> {
         1 => return vec![[1.0; 2]],
         4 => Some(SpeakerLayout::Quad),
         6 => Some(SpeakerLayout::Surround51),
-        8 => Some(SpeakerLayout::Surround714),
+        8 => Some(SpeakerLayout::Surround71),
         _ => None,
     };
     let gains = layout.and_then(|layout| downmix_gains(&layout, &SpeakerLayout::Stereo).ok());

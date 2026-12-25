@@ -48,7 +48,7 @@ fn tone(level: f32) -> Vec<f32> {
 
 /// What each speaker plays in the next `blocks`.
 fn hear(mixer: &mut Mixer, blocks: usize) -> Vec<Vec<f32>> {
-    let mut heard = vec![Vec::new(); 8];
+    let mut heard = vec![Vec::new(); 20];
     for _ in 0..blocks {
         mixer.block();
         for (at, heard) in heard.iter_mut().enumerate() {
@@ -74,38 +74,61 @@ fn power(levels: &[f32]) -> f32 {
 
 #[test]
 fn a_sound_comes_from_the_speaker_it_is_at() {
-    use Surround::{Eight, Four, Six};
+    use Surround::{Eight, Four, Six, Sixteen, Twenty};
+    // How far around, how far up, and the speaker.
+    let front = [(-30.0, 0.0, 0), (30.0, 0.0, 1), (0.0, 0.0, 2)];
+    let back = [
+        (-150.0, 0.0, 4),
+        (150.0, 0.0, 5),
+        (-90.0, 0.0, 6),
+        (90.0, 0.0, 7),
+    ];
+    let above = [
+        (-100.0, 0.0, 6),
+        (100.0, 0.0, 7),
+        (-30.0, 60.0, 8),
+        (30.0, 60.0, 9),
+        (-150.0, 60.0, 10),
+        (150.0, 60.0, 11),
+        (-60.0, 0.0, 12),
+        (60.0, 0.0, 13),
+        (-90.0, 73.9, 14),
+        (90.0, 73.9, 15),
+    ];
+    let below = [
+        (-30.0, -60.0, 16),
+        (30.0, -60.0, 17),
+        (-150.0, -60.0, 18),
+        (150.0, -60.0, 19),
+    ];
+    let four = [
+        (-45.0, 0.0, 0),
+        (45.0, 0.0, 1),
+        (-135.0, 0.0, 2),
+        (135.0, 0.0, 3),
+    ];
     let speakers = [
-        (Four, vec![(-45.0, 0), (45.0, 1), (-135.0, 2), (135.0, 3)]),
+        (Four, four.to_vec()),
         (
             Six,
-            vec![(-30.0, 0), (30.0, 1), (0.0, 2), (-110.0, 4), (110.0, 5)],
+            [&front[..], &[(-110.0, 0.0, 4), (110.0, 0.0, 5)]].concat(),
         ),
-        (
-            Eight,
-            vec![
-                (-30.0, 0),
-                (30.0, 1),
-                (0.0, 2),
-                (-150.0, 4),
-                (150.0, 5),
-                (-90.0, 6),
-                (90.0, 7),
-            ],
-        ),
+        (Eight, [&front[..], &back].concat()),
+        (Sixteen, [&front[..], &back[..2], &above].concat()),
+        (Twenty, [&front[..], &back[..2], &above, &below].concat()),
     ];
     for (surround, speakers) in speakers {
         let (mut mixer, handle) = mixer(surround);
         let sound = play(&handle, &tone(0.1), at(0.0, 0.0));
-        for (degrees, speaker) in speakers {
-            sound.place(at(degrees, 0.0));
+        for (degrees, up, speaker) in speakers {
+            sound.place(at(degrees, up));
             hear(&mut mixer, 4);
             let levels = levels(&mut mixer);
             for (other, level) in levels.iter().enumerate() {
                 let wanted = if other == speaker { 0.1414 } else { 0.0 };
                 assert!(
                     (level - wanted).abs() < 0.005,
-                    "{surround:?} at {degrees}: {levels:?}"
+                    "{surround:?} at {degrees}, {up}: {levels:?}"
                 );
             }
         }
@@ -114,49 +137,84 @@ fn a_sound_comes_from_the_speaker_it_is_at() {
 
 #[test]
 fn a_sound_is_as_loud_from_everywhere_as_one_with_no_place() {
-    let (mut mixer, handle) = mixer(Surround::Eight);
-    let sound = play(&handle, &tone(0.1), Placed::centred(1.0));
-    hear(&mut mixer, 4);
-    let plain = levels(&mut mixer);
-    assert!((plain[LEFT] - 0.1).abs() < 0.001 && plain[LEFT] == plain[RIGHT]);
-    assert!(plain[CENTRE..].iter().all(|level| *level == 0.0));
-    for (around, up) in [
-        (0.0, 0.0),
-        (15.0, 0.0),
-        (60.0, 0.0),
-        (120.0, 20.0),
-        (180.0, 0.0),
-        (250.0, -40.0),
-        (0.0, 90.0),
-    ] {
-        sound.place(at(around, up));
+    for surround in [Surround::Eight, Surround::Sixteen, Surround::Twenty] {
+        let (mut mixer, handle) = mixer(surround);
+        let sound = play(&handle, &tone(0.1), Placed::centred(1.0));
         hear(&mut mixer, 4);
-        let levels = levels(&mut mixer);
-        let apart = 10.0 * (power(&levels) / power(&plain)).log10();
-        assert!(apart.abs() < 0.1, "{around}, {up}: {apart} dB");
-        assert_eq!(levels[BASS], 0.0);
-        if up == 90.0 {
-            // No speaker is overhead: it comes from all.
-            let mut played = levels.clone();
-            played.remove(BASS);
-            assert!(played.iter().all(|l| (l - played[0]).abs() < 0.002));
+        let plain = levels(&mut mixer);
+        assert!((plain[LEFT] - 0.1).abs() < 0.001 && plain[LEFT] == plain[RIGHT]);
+        assert!(plain[CENTRE..].iter().all(|level| *level == 0.0));
+        for (around, up) in [
+            (0.0, 0.0),
+            (15.0, 0.0),
+            (60.0, 0.0),
+            (75.0, 30.0),
+            (120.0, 20.0),
+            (180.0, 0.0),
+            (250.0, -40.0),
+            (10.0, 80.0),
+            (0.0, 90.0),
+            (0.0, -90.0),
+        ] {
+            sound.place(at(around, up));
+            hear(&mut mixer, 4);
+            let levels = levels(&mut mixer);
+            let apart = 10.0 * (power(&levels) / power(&plain)).log10();
+            assert!(
+                apart.abs() < 0.1,
+                "{surround:?}, {around}, {up}: {apart} dB"
+            );
+            assert_eq!(levels[BASS], 0.0);
+        }
+    }
+}
+
+/// Where no speaker is right above or below, it comes from all that are
+/// nearest to there.
+#[test]
+fn a_sound_overhead_comes_from_all_around() {
+    let around = [0, 1, 2, 4, 5, 6, 7, 12, 13];
+    let above = [8, 9, 10, 11, 14, 15];
+    for (surround, up, wanted) in [
+        (Surround::Eight, 90.0, &around[..7]),
+        (Surround::Sixteen, 90.0, &above),
+        (Surround::Sixteen, -90.0, &around),
+        (Surround::Twenty, -90.0, &[16, 17, 18, 19]),
+    ] {
+        let (mut mixer, handle) = mixer(surround);
+        play(&handle, &tone(0.1), at(0.0, up));
+        hear(&mut mixer, 4);
+        let share = 0.1414 / (wanted.len() as f32).sqrt();
+        for (speaker, level) in levels(&mut mixer).into_iter().enumerate() {
+            let wanted = if wanted.contains(&speaker) {
+                share
+            } else {
+                0.0
+            };
+            assert!(
+                (level - wanted).abs() < 0.002,
+                "{surround:?}, {up}, {speaker}: {level}"
+            );
         }
     }
 }
 
 #[test]
 fn a_sound_that_goes_around_does_not_click() {
-    let (mut mixer, handle) = mixer(Surround::Six);
-    let sound = play(&handle, &tone(0.3), at(0.0, 0.0));
-    hear(&mut mixer, 4);
     // The steepest that tone gets on one speaker.
     let still = 0.3 * 1.4143 * (480.0 * std::f32::consts::TAU / RATE as f32);
-    for turn in 0..200 {
-        sound.place(at(turn as f32 * 1.92, 0.0));
-        for speaker in hear(&mut mixer, 1) {
-            let steps = speaker.windows(2).map(|w| (w[1] - w[0]).abs());
-            let steepest = steps.fold(0.0, f32::max);
-            assert!(steepest < still * 1.3, "{turn}: {steepest}, {still} still");
+    for (surround, rises) in [(Surround::Six, 0.0), (Surround::Twenty, 0.9)] {
+        let (mut mixer, handle) = mixer(surround);
+        let sound = play(&handle, &tone(0.3), at(0.0, rises * -90.0));
+        hear(&mut mixer, 4);
+        for turn in 0..200 {
+            // Around, and from below to above.
+            sound.place(at(turn as f32 * 1.92, (turn - 100) as f32 * rises));
+            for speaker in hear(&mut mixer, 1) {
+                let steps = speaker.windows(2).map(|w| (w[1] - w[0]).abs());
+                let steepest = steps.fold(0.0, f32::max);
+                assert!(steepest < still * 1.3, "{turn}: {steepest}, {still} still");
+            }
         }
     }
 }
@@ -195,21 +253,24 @@ fn a_place_echoes_from_all_around_as_loud_as_from_two_speakers() {
         hear(&mut mixer, 300);
         levels(&mut mixer)
     };
-    let (around, two) = (
-        echo(Stage::Surround(Surround::Eight)),
-        echo(Stage::Speakers),
-    );
-    let apart = 10.0 * (power(&around) / power(&two)).log10();
-    assert!(apart.abs() < 4.0, "{apart} dB");
-    for (speaker, level) in around.iter().enumerate() {
-        assert_eq!(*level > 0.0, ![CENTRE, BASS].contains(&speaker));
+    let two = echo(Stage::Speakers);
+    for (surround, echoing) in [
+        (Surround::Eight, &[0, 1, 4, 5, 6, 7][..]),
+        (Surround::Sixteen, &[0, 1, 4, 5, 6, 7, 14, 15]),
+    ] {
+        let around = echo(Stage::Surround(surround));
+        let apart = 10.0 * (power(&around) / power(&two)).log10();
+        assert!(apart.abs() < 4.0, "{surround:?}: {apart} dB");
+        for (speaker, level) in around.iter().enumerate() {
+            assert_eq!(*level > 0.0, echoing.contains(&speaker), "{speaker}");
+        }
     }
 }
 
 /// The device's own rate and more channels than there are speakers for.
 #[test]
 fn a_device_gets_each_speaker_on_its_channel() {
-    for (rate, channels) in [(RATE, 8), (44_100, 8), (RATE, 10), (RATE, 6)] {
+    for (rate, channels) in [(RATE, 8), (44_100, 8), (RATE, 10), (RATE, 6), (RATE, 20)] {
         let (mut mixer, handle) = Mixer::new(8);
         handle.set_stage(Stage::Surround(Surround::Eight));
         play(&handle, &tone(0.1), at(150.0, 0.0));

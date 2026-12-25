@@ -59,7 +59,9 @@ fn all_layouts() -> Vec<(&'static str, Vec<[f32; 3]>, Vec<usize>)> {
         ("stereo", SpeakerLayout::Stereo),
         ("quad", SpeakerLayout::Quad),
         ("5.1", SpeakerLayout::Surround51),
-        ("7.1", SpeakerLayout::Surround714),
+        ("7.1", SpeakerLayout::Surround71),
+        ("9.1.6", SpeakerLayout::Surround916),
+        ("9.1.6.4", SpeakerLayout::Surround9164),
     ] {
         let (p, lfe) = named(l);
         v.push((n, p, lfe));
@@ -194,7 +196,7 @@ fn stereo_rear_is_audible_and_symmetric() {
 
 #[test]
 fn lfe_slot_is_always_silent() {
-    for l in [SpeakerLayout::Surround51, SpeakerLayout::Surround714] {
+    for l in [SpeakerLayout::Surround51, SpeakerLayout::Surround71, SpeakerLayout::Surround916, SpeakerLayout::Surround9164] {
         let (pos, lfe) = named(l);
         assert_eq!(lfe, vec![3]);
         let p = VbapPanner::new(&pos, &lfe);
@@ -214,7 +216,7 @@ fn lfe_slot_is_always_silent() {
 
 #[test]
 fn surround714_slot_order_is_standard() {
-    let (pos, lfe) = named(SpeakerLayout::Surround714);
+    let (pos, lfe) = named(SpeakerLayout::Surround71);
     let p = VbapPanner::new(&pos, &lfe);
     let peak = |g: &[f32]| g.iter().enumerate().max_by(|a, b| a.1.partial_cmp(b.1).unwrap()).unwrap().0;
     assert_eq!(peak(&gains_of(&p, deg(150.0), 0.0, 8)), 5, "+150 deg => BR");
@@ -237,7 +239,7 @@ fn mono_and_empty_layouts() {
 
 #[test]
 fn layout_panner_matches_layout_outputs() {
-    for l in [SpeakerLayout::Stereo, SpeakerLayout::Quad, SpeakerLayout::Surround51, SpeakerLayout::Surround714] {
+    for l in [SpeakerLayout::Stereo, SpeakerLayout::Quad, SpeakerLayout::Surround51, SpeakerLayout::Surround71, SpeakerLayout::Surround916, SpeakerLayout::Surround9164] {
         assert_eq!(layout_panner(&l).num_outputs(), layout_positions(&l).len());
     }
 }
@@ -261,7 +263,7 @@ fn planar_elevation_is_ignored_inside_the_planar_band() {
 
 #[test]
 fn planar_elevation_widens_the_image_and_converges_at_the_poles() {
-    for l in [SpeakerLayout::Stereo, SpeakerLayout::Quad, SpeakerLayout::Surround51, SpeakerLayout::Surround714] {
+    for l in [SpeakerLayout::Stereo, SpeakerLayout::Quad, SpeakerLayout::Surround51, SpeakerLayout::Surround71] {
         let (pos, lfe) = named(l);
         let m = active_count(&pos, &lfe) as f32;
         let p = VbapPanner::new(&pos, &lfe);

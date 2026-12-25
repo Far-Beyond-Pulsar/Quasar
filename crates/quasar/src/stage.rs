@@ -27,6 +27,10 @@ pub enum Stage {
 
 /// Speakers around the room, in the order Windows knows them: the front left
 /// and right, the centre and the bass (from six on), the back, the sides.
+/// Then, for systems that are told where a sound is and not which speaker
+/// plays it: above in front and in the back, the wides, which are between the
+/// front and the sides, above at the sides, and below in front and in the
+/// back.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Surround {
     Four,
@@ -34,6 +38,10 @@ pub enum Surround {
     Six,
     /// 7.1.
     Eight,
+    /// 9.1.6: every speaker that home cinema systems commonly have.
+    Sixteen,
+    /// 9.1.6 and four below.
+    Twenty,
 }
 
 impl Stage {
@@ -53,16 +61,35 @@ impl Surround {
         match self {
             Self::Four => SpeakerLayout::Quad,
             Self::Six => SpeakerLayout::Surround51,
-            Self::Eight => SpeakerLayout::Surround714,
+            Self::Eight => SpeakerLayout::Surround71,
+            Self::Sixteen => SpeakerLayout::Surround916,
+            Self::Twenty => SpeakerLayout::Surround9164,
+        }
+    }
+
+    /// Where each of them is: one unit to the right, up and back of the
+    /// listener. The bass speaker's place means nothing.
+    pub fn places(self) -> Vec<[f32; 3]> {
+        layout_positions(&self.layout())
+    }
+
+    /// Those the echo of a place comes from: from all around, and from above
+    /// where there are any.
+    fn echo(self) -> &'static [usize] {
+        match self {
+            Self::Four => &[0, 1, 2, 3],
+            Self::Six => &[0, 1, 4, 5],
+            Self::Eight => &[0, 1, 4, 5, 6, 7],
+            Self::Sixteen | Self::Twenty => &[0, 1, 4, 5, 6, 7, 14, 15],
         }
     }
 }
 
 /// The most speakers a [`Stage`] has.
-pub const MOST_SPEAKERS: usize = 8;
-/// The most of them that share a sound: overhead, where a room has none, it
-/// is on all.
-const SHARES: usize = MOST_SPEAKERS;
+pub const MOST_SPEAKERS: usize = 20;
+/// The most of them that share a sound: under the listener, where a room has
+/// none, it is on all around.
+const SHARES: usize = 9;
 
 /// How loud a sound is, and where it comes from.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -199,8 +226,7 @@ enum Around {
 /// The speakers of a room.
 struct Ring {
     panner: VbapPanner,
-    /// Those the echo of a place comes from: all but the centre and the bass.
-    echo: Vec<usize>,
+    echo: &'static [usize],
     /// How loud each of them is on the left and the right.
     loudness: [[f32; 2]; AROUND],
 }
@@ -233,10 +259,9 @@ impl Ring {
                 _ => [FRAC_1_SQRT_2; 2],
             };
         }
-        let sides = positions.iter().enumerate().filter(|(_, p)| p[0] != 0.0);
         Self {
             panner: layout_panner(&layout),
-            echo: sides.map(|(at, _)| at).collect(),
+            echo: surround.echo(),
             loudness,
         }
     }
