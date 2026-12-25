@@ -30,6 +30,13 @@
 //!   (`MPEG_7_1_C`: the SIDE pair comes before the REAR pair). ASSUMPTION: macOS devices can
 //!   publish any layout tag; this is the common one and is not queried from the device.
 //!
+//! The tables are the fallback. Where the host can ask the device which speaker each of its
+//! channels is (WASAPI `dwChannelMask`, ALSA `snd_pcm_chmap`, CoreAudio's channel layout), it
+//! builds the remap from that with [`ChannelRemap::from_speakers`]; a person can override both.
+//! [`ChannelRemap::resolve`] picks among the three and says what did not fit. [`SpeakerId`] plays
+//! one channel after another, to hear on a real rig whether each is where it belongs. This module
+//! opens no device and asks none: that is the host's.
+//!
 //! Nothing here was verified against hardware.
 
 use crate::audio_buffer::MAX_AUDIO_CHANNELS;
@@ -83,11 +90,89 @@ impl DeviceChannelOrder {
     }
 }
 
+/// Which speaker a channel is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Speaker {
+    FrontLeft,
+    FrontRight,
+    FrontCentre,
+    Lfe,
+    BackLeft,
+    BackRight,
+    SideLeft,
+    SideRight,
+    TopFrontLeft,
+    TopFrontRight,
+    TopBackLeft,
+    TopBackRight,
+    WideLeft,
+    WideRight,
+    TopSideLeft,
+    TopSideRight,
+    BottomFrontLeft,
+    BottomFrontRight,
+    BottomBackLeft,
+    BottomBackRight,
+    // Devices have these; no layout of the engine does.
+    FrontLeftOfCentre,
+    FrontRightOfCentre,
+    BackCentre,
+    TopCentre,
+    TopFrontCentre,
+    TopBackCentre,
+}
+
+/// The speakers of the engine's layouts of 6 and more channels, in its order.
+static ENGINE_SPEAKERS: [Speaker; 20] = {
+    use Speaker::*;
+    [
+        FrontLeft, FrontRight, FrontCentre, Lfe, BackLeft, BackRight, SideLeft, SideRight,
+        TopFrontLeft, TopFrontRight, TopBackLeft, TopBackRight, WideLeft, WideRight, TopSideLeft,
+        TopSideRight, BottomFrontLeft, BottomFrontRight, BottomBackLeft, BottomBackRight,
+    ]
+};
+
+impl Speaker {
+    /// The engine's speakers for `channels` channels, or `None` when it has no layout of that size.
+    pub fn engine_layout(channels: usize) -> Option<&'static [Speaker]> {
+        use Speaker::*;
+        match channels {
+            2 => Some(&ENGINE_SPEAKERS[..2]),
+            4 => Some(&[FrontLeft, FrontRight, BackLeft, BackRight]),
+            6 | 8 | 16 | 20 => Some(&ENGINE_SPEAKERS[..channels]),
+            _ => None,
+        }
+    }
+
+    /// The speakers of a `WAVEFORMATEXTENSIBLE` channel mask, in the order of the device's
+    /// channels (that of the bits).
+    pub fn from_windows_mask(mask: u32) -> Vec<Speaker> {
+        use Speaker::*;
+        const BITS: [Speaker; 18] = [
+            FrontLeft, FrontRight, FrontCentre, Lfe, BackLeft, BackRight, FrontLeftOfCentre,
+            FrontRightOfCentre, BackCentre, SideLeft, SideRight, TopCentre, TopFrontLeft,
+            TopFrontCentre, TopFrontRight, TopBackLeft, TopBackCentre, TopBackRight,
+        ];
+        BITS.iter()
+            .enumerate()
+            .filter(|(bit, _)| mask & (1 << bit) != 0)
+            .map(|(_, &speaker)| speaker)
+            .collect()
+    }
+}
+
 /// Why a remap could not be built.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChannelOrderError {
     /// No table exists for this order / channel count (e.g. a custom speaker array).
     UnsupportedChannelCount { order: DeviceChannelOrder, channels: usize },
+    /// The device reports `reported` speakers, or an override names as many, for `channels`
+    /// channels, or the engine has no layout of that size.
+    UnsupportedLayout { channels: usize, reported: usize },
+    /// The engine plays this speaker and the device has none such (or has another one twice).
+    MissingSpeaker(Speaker),
+    /// The override does not name every engine channel exactly once.
+    NotAPermutation,
 }
 
 impl std::fmt::Display for ChannelOrderError {
@@ -95,6 +180,15 @@ impl std::fmt::Display for ChannelOrderError {
         match self {
             ChannelOrderError::UnsupportedChannelCount { order, channels } => {
                 write!(f, "no {order:?} channel-order table for {channels} channels")
+            }
+            ChannelOrderError::UnsupportedLayout { channels, reported } => {
+                write!(f, "no layout for {channels} channels with {reported} speakers given")
+            }
+            ChannelOrderError::MissingSpeaker(speaker) => {
+                write!(f, "the device has no {speaker:?} speaker")
+            }
+            ChannelOrderError::NotAPermutation => {
+                write!(f, "the channel order does not name every channel exactly once")
             }
         }
     }
@@ -119,6 +213,83 @@ impl ChannelRemap {
             *m = e as u8;
         }
         Ok(Self { n: channels, map })
+    }
+
+    /// Remap from a table given by hand: `table[device_slot] = engine_channel`.
+    pub fn from_table(table: &[usize]) -> Result<Self, ChannelOrderError> {
+        let n = table.len();
+        if n == 0 || n > MAX_AUDIO_CHANNELS {
+            return Err(ChannelOrderError::NotAPermutation);
+        }
+        let mut map = [0u8; MAX_AUDIO_CHANNELS];
+        for (d, &e) in table.iter().enumerate() {
+            if e >= n || table[..d].contains(&e) {
+                return Err(ChannelOrderError::NotAPermutation);
+            }
+            map[d] = e as u8;
+        }
+        Ok(Self { n, map })
+    }
+
+    /// Remap from what the device says its channels are, one speaker for each in its order.
+    ///
+    /// A device that calls its surround pair "side" where the engine's layout calls it "back"
+    /// (5.1 and quad are reported either way) is taken to mean the same speakers.
+    pub fn from_speakers(device: &[Speaker]) -> Result<Self, ChannelOrderError> {
+        let channels = device.len();
+        let engine = Speaker::engine_layout(channels)
+            .ok_or(ChannelOrderError::UnsupportedLayout { channels, reported: channels })?;
+        let same = |speaker: Speaker| {
+            let other = match speaker {
+                Speaker::SideLeft => Speaker::BackLeft,
+                Speaker::SideRight => Speaker::BackRight,
+                _ => return speaker,
+            };
+            if !engine.contains(&speaker) && !device.contains(&other) {
+                other
+            } else {
+                speaker
+            }
+        };
+        let mut table = [0usize; MAX_AUDIO_CHANNELS];
+        for (e, &wanted) in engine.iter().enumerate() {
+            let d = device
+                .iter()
+                .position(|&speaker| same(speaker) == wanted)
+                .ok_or(ChannelOrderError::MissingSpeaker(wanted))?;
+            table[d] = e;
+        }
+        Self::from_table(&table[..channels])
+    }
+
+    /// The remap for a device of `channels` channels: the override `manual` (as
+    /// [`from_table`](Self::from_table) takes it), else what the device `reported`, else the table
+    /// of `fallback`. What was given and could not be used is in the result, to be told.
+    pub fn resolve(
+        channels: usize,
+        manual: Option<&[usize]>,
+        reported: Option<&[Speaker]>,
+        fallback: DeviceChannelOrder,
+    ) -> Result<ResolvedOrder, ChannelOrderError> {
+        let mut mismatch = None;
+        let fits = |len: usize| {
+            (len == channels)
+                .then_some(())
+                .ok_or(ChannelOrderError::UnsupportedLayout { channels, reported: len })
+        };
+        let given = [
+            (ChannelOrderSource::Manual, manual.map(|t| fits(t.len()).and_then(|()| Self::from_table(t)))),
+            (ChannelOrderSource::Reported, reported.map(|s| fits(s.len()).and_then(|()| Self::from_speakers(s)))),
+        ];
+        for (source, result) in given {
+            match result {
+                Some(Ok(remap)) => return Ok(ResolvedOrder { remap, source, mismatch }),
+                Some(Err(error)) => mismatch = mismatch.or(Some(error)),
+                None => {}
+            }
+        }
+        let remap = Self::new(fallback, channels)?;
+        Ok(ResolvedOrder { remap, source: ChannelOrderSource::Table, mismatch })
     }
 
     /// Number of channels.
@@ -151,6 +322,71 @@ impl ChannelRemap {
     pub fn apply_frame(&self, src: &[f32], dst: &mut [f32]) {
         for d in 0..self.n.min(dst.len()) {
             dst[d] = src.get(self.map[d] as usize).copied().unwrap_or(0.0);
+        }
+    }
+}
+
+/// Where the order of a [`ResolvedOrder`] is from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChannelOrderSource {
+    /// The override given by hand.
+    Manual,
+    /// What the device said.
+    Reported,
+    /// The table of its audio API: an assumption.
+    Table,
+}
+
+/// See [`ChannelRemap::resolve`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResolvedOrder {
+    pub remap: ChannelRemap,
+    pub source: ChannelOrderSource,
+    /// Why the override or the device's report was passed over.
+    pub mismatch: Option<ChannelOrderError>,
+}
+
+/// A test signal that names the speakers by playing them one at a time, in the engine's order:
+/// 0.6 s of tone and 0.4 s of silence each, over and over. The bass speaker (channel 3 from six
+/// channels on) gets 60 Hz, the others 500 Hz.
+#[derive(Clone, Debug)]
+pub struct SpeakerId {
+    rate: u32,
+    channels: usize,
+    /// Frames played of the current round through all channels.
+    frame: usize,
+}
+
+impl SpeakerId {
+    /// Amplitude of the tone.
+    pub const LEVEL: f32 = 0.25;
+
+    pub fn new(rate: u32, channels: usize) -> Self {
+        Self { rate: rate.max(1000), channels: channels.clamp(1, MAX_AUDIO_CHANNELS), frame: 0 }
+    }
+
+    /// The engine channel that has its turn at the next frame.
+    pub fn channel(&self) -> usize {
+        self.frame / self.rate as usize
+    }
+
+    /// Fill `out`, interleaved frames of the engine's order (remap them for the device).
+    /// Never allocates.
+    pub fn fill(&mut self, out: &mut [f32]) {
+        let second = self.rate as usize;
+        let sounds = second * 6 / 10;
+        let fade = second / 100;
+        for frame in out.chunks_exact_mut(self.channels) {
+            frame.fill(0.0);
+            let channel = self.frame / second;
+            let at = self.frame % second;
+            if at < sounds {
+                let gain = (at.min(sounds - 1 - at) as f32 / fade as f32).min(1.0);
+                let pitch = if self.channels >= 6 && channel == 3 { 60.0 } else { 500.0 };
+                let turns = pitch * at as f32 / self.rate as f32;
+                frame[channel] = Self::LEVEL * gain * (turns * std::f32::consts::TAU).sin();
+            }
+            self.frame = (self.frame + 1) % (second * self.channels);
         }
     }
 }
@@ -191,6 +427,57 @@ mod tests {
         }
         assert!(ChannelRemap::new(DeviceChannelOrder::Alsa, 5).is_err());
         assert!(ChannelRemap::new(DeviceChannelOrder::CoreAudio, 12).is_err());
+    }
+
+    #[test]
+    fn a_reported_map_decides_the_order() {
+        use Speaker::*;
+        // ALSA's usual 5.1.
+        let alsa = [FrontLeft, FrontRight, BackLeft, BackRight, FrontCentre, Lfe];
+        let r = ChannelRemap::from_speakers(&alsa).unwrap();
+        assert_eq!(r, ChannelRemap::new(DeviceChannelOrder::Alsa, 6).unwrap());
+        // Windows 5.1 with the surrounds at the sides, and 7.1.
+        for mask in [0x3F, 0x60F, 0x63F] {
+            let speakers = Speaker::from_windows_mask(mask);
+            assert!(ChannelRemap::from_speakers(&speakers).unwrap().is_identity(), "{mask:#x}");
+        }
+        // Front wides of centre instead of the sides: no 7.1.
+        let odd = Speaker::from_windows_mask(0xFF);
+        assert_eq!(ChannelRemap::from_speakers(&odd), Err(ChannelOrderError::MissingSpeaker(SideLeft)));
+        let twice = [FrontLeft, FrontLeft];
+        assert_eq!(ChannelRemap::from_speakers(&twice), Err(ChannelOrderError::MissingSpeaker(FrontRight)));
+    }
+
+    #[test]
+    fn override_then_report_then_table() {
+        use ChannelOrderSource::*;
+        use Speaker::*;
+        let fallback = DeviceChannelOrder::Alsa;
+        let swapped = [FrontRight, FrontLeft];
+        let r = ChannelRemap::resolve(2, Some(&[0, 1]), Some(&swapped), fallback).unwrap();
+        assert_eq!((r.source, r.mismatch, r.remap.engine_channel(0)), (Manual, None, 0));
+        let r = ChannelRemap::resolve(2, None, Some(&swapped), fallback).unwrap();
+        assert_eq!((r.source, r.mismatch, r.remap.engine_channel(0)), (Reported, None, 1));
+        let r = ChannelRemap::resolve(2, Some(&[1, 1]), Some(&[Lfe, Lfe]), fallback).unwrap();
+        assert_eq!((r.source, r.mismatch), (Table, Some(ChannelOrderError::NotAPermutation)));
+        let r = ChannelRemap::resolve(6, None, Some(&swapped), fallback).unwrap();
+        assert_eq!(r.source, Table);
+        assert_eq!(r.mismatch, Some(ChannelOrderError::UnsupportedLayout { channels: 6, reported: 2 }));
+    }
+
+    #[test]
+    fn speaker_id_plays_one_channel_at_a_time_in_order() {
+        let mut id = SpeakerId::new(48_000, 6);
+        for channel in 0..7 {
+            assert_eq!(id.channel(), channel % 6);
+            let mut second = vec![1.0; 48_000 * 6];
+            id.fill(&mut second);
+            for other in 0..6 {
+                let peak = second.iter().skip(other).step_by(6).fold(0.0f32, |m, s| m.max(s.abs()));
+                let expect = if other == channel % 6 { SpeakerId::LEVEL } else { 0.0 };
+                assert!((peak - expect).abs() < 1e-3, "turn {channel}, channel {other}: {peak}");
+            }
+        }
     }
 
     #[test]

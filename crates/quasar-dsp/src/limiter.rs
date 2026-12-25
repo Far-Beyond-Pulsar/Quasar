@@ -57,7 +57,9 @@
 //!   `lookahead_ms = 1.0`, `ceiling_db = -1.0` (about 55 samples = 1.15 ms at 48 kHz).
 //!   Accuracy (16x reference, see the tests): the grid values alone under-read a Nyquist sine by up
 //!   to 0.69 dB; with the parabolic refinement the worst under-read over a sine sweep is 0.19 dB (at
-//!   0.4 fs; below 0.02 dB up to 0.35 fs) and it never over-reads by more than 0.01 dB. To make the ceiling a guarantee the detector aims
+//!   0.4 fs; below 0.02 dB up to 0.35 fs) and it never over-reads by more than 0.01 dB. Those figures are for
+//!   sines: wideband noise with much energy near the Nyquist frequency is under-read by up to ~3 dB,
+//!   which material band-limited as recorded sound is does not come near. To make the ceiling a guarantee the detector aims
 //!   `TP_MARGIN` (0.2 dB) below it, so a true-peak limiter engages 0.2 dB early.
 //! * **`dither_bits`.** `0` = off. Otherwise TPDF dither (sum of two independent uniform variables,
 //!   triangular in `-1 ..= +1` LSB, variance `LSB^2 / 6`) is added to every output sample, where
@@ -527,6 +529,17 @@ impl OutputSafety {
     }
 }
 
+/// Modified Bessel function of the first kind, order 0 (the Kaiser window).
+fn bessel_i0(x: f64) -> f64 {
+    let (mut sum, mut term) = (1.0, 1.0);
+    let q = x * x / 4.0;
+    for k in 1..60 {
+        term *= q / (k as f64 * k as f64);
+        sum += term;
+    }
+    sum
+}
+
 /// The 4x polyphase true-peak kernel: `coef[p][j]` multiplies the sample `j` samples before the
 /// newest one and produces the interpolated value at `p / 4` of a sample after sample `i - 6`
 /// (`i` = newest). Kaiser (beta 7.5) windowed sinc over 48 taps centred on tap 24, every phase
@@ -534,16 +547,7 @@ impl OutputSafety {
 fn true_peak_kernel() -> [[f32; TP_TAPS_PER_PHASE]; 4] {
     const BETA: f64 = 7.5;
     let half = (4 * TP_TAPS_PER_PHASE / 2) as f64; // 24
-    let i0 = |x: f64| -> f64 {
-        let (mut sum, mut term) = (1.0, 1.0);
-        let q = x * x / 4.0;
-        for k in 1..60 {
-            term *= q / (k as f64 * k as f64);
-            sum += term;
-        }
-        sum
-    };
-    let norm = i0(BETA);
+    let norm = bessel_i0(BETA);
     let mut out = [[0.0_f32; TP_TAPS_PER_PHASE]; 4];
     out[0][TP_TAPS_PER_PHASE / 2] = 1.0;
     for p in 1..4 {
@@ -553,7 +557,7 @@ fn true_peak_kernel() -> [[f32; TP_TAPS_PER_PHASE]; 4] {
             let k = p + 4 * j;
             let t = k as f64 - half; // in 4x-rate samples
             let r = t / half;
-            let w = i0(BETA * (1.0 - r * r).max(0.0).sqrt()) / norm;
+            let w = bessel_i0(BETA * (1.0 - r * r).max(0.0).sqrt()) / norm;
             let a = std::f64::consts::PI * t / 4.0;
             let sinc = if t == 0.0 { 1.0 } else { a.sin() / a };
             row[j] = sinc * w;
@@ -608,11 +612,105 @@ fn true_peak_step(coef: &[[f32; TP_TAPS_PER_PHASE]; 4], st: &mut [f32], x: f32) 
     peak
 }
 
-/// Offline true-peak estimate of a mono signal with the limiter's own 4x kernel (the signal is
-/// treated as silent outside its ends). Allocates; for measurement and tests, not the audio thread.
-/// Plain 4x oversampling can under-read the true peak by up to 0.69 dB (a sine at the Nyquist
-/// frequency); the parabolic refinement of the grid maxima brings that down (see the tests).
+/// Taps on each side of the interpolator of [`true_peak`]: it is far longer than the limiter's
+/// own 12 taps per phase, which under-read content near the Nyquist frequency by several dB.
+const OFFLINE_HALF: isize = 512;
+/// Grid points per sample of [`true_peak`].
+const OFFLINE_OVERSAMPLE: isize = 4;
+
+/// Offline true peak of a mono signal, taken as silent outside its ends: 4x oversampling with a
+/// 1024-tap Kaiser (beta 10) windowed sinc and a parabola through each grid maximum. Within 0.05 dB
+/// of a 16x reference (see `tests/true_peak_tests.rs`). Allocates and costs some thousands of
+/// multiplications per sample; for measurement, not the audio thread. It is NOT the detector the
+/// limiter runs.
+///
+/// A piece cut out of longer material starts and ends with a step, and a band-limited step
+/// overshoots: that reads higher (about 0.7 dB for a cut through a peak) than the material itself
+/// ever is there. Measure such a piece with [`true_peak_within`].
 pub fn true_peak(signal: &[f32]) -> f32 {
+    offline_peak(signal, -1, signal.len() as isize)
+}
+
+/// [`true_peak`] of the samples `range` of `signal` (and the fractions of a sample after each),
+/// with the rest of `signal` as their surroundings. `range` is cut to the signal.
+pub fn true_peak_within(signal: &[f32], range: std::ops::Range<usize>) -> f32 {
+    let to = range.end.min(signal.len());
+    let from = range.start.min(to);
+    if from == to {
+        return 0.0;
+    }
+    offline_peak(signal, from as isize, to as isize)
+}
+
+/// The peak over the samples `from..to` (which may reach outside the signal).
+fn offline_peak(signal: &[f32], from: isize, to: isize) -> f32 {
+    if signal.is_empty() {
+        return 0.0;
+    }
+    let kernel = offline_kernel();
+    let len = signal.len() as isize;
+    let taps = 2 * OFFLINE_HALF as usize;
+    // The reconstruction at grid point `g`, `g / 4` samples from the start.
+    let at = |g: isize| -> f64 {
+        let n = g.div_euclid(OFFLINE_OVERSAMPLE);
+        let p = g.rem_euclid(OFFLINE_OVERSAMPLE) as usize;
+        if p == 0 {
+            return if (0..len).contains(&n) { f64::from(signal[n as usize]) } else { 0.0 };
+        }
+        // Tap `j` weighs sample `first + j`.
+        let first = n - OFFLINE_HALF + 1;
+        let lo = (-first).clamp(0, taps as isize) as usize;
+        let hi = (len - first).clamp(0, taps as isize) as usize;
+        if lo >= hi {
+            return 0.0;
+        }
+        let row = &kernel[(p - 1) * taps..p * taps];
+        let samples = &signal[(first + lo as isize) as usize..(first + hi as isize) as usize];
+        row[lo..hi].iter().zip(samples).map(|(&c, &x)| c * f64::from(x)).sum()
+    };
+    let (first, end) = (from * OFFLINE_OVERSAMPLE, to * OFFLINE_OVERSAMPLE);
+    let (mut before, mut here) = (at(first - 1), at(first));
+    let mut peak = 0.0_f64;
+    for g in first..end {
+        let next = at(g + 1);
+        peak = peak.max(here.abs());
+        // Seen from the side `here` is on: a neighbour across zero counts as below it.
+        let sign = if here < 0.0 { -1.0 } else { 1.0 };
+        let (a, b, c) = (sign * before, sign * here, sign * next);
+        let bend = a - 2.0 * b + c;
+        if b >= a && b >= c && bend < -1e-12 {
+            peak = peak.max(b - (a - c) * (a - c) / (8.0 * bend));
+        }
+        (before, here) = (here, next);
+    }
+    peak as f32
+}
+
+/// The three fractional rows of [`true_peak`]'s interpolator, one after the other.
+fn offline_kernel() -> &'static [f64] {
+    static KERNEL: std::sync::OnceLock<Vec<f64>> = std::sync::OnceLock::new();
+    KERNEL.get_or_init(|| {
+        const BETA: f64 = 10.0;
+        let norm = bessel_i0(BETA);
+        let mut kernel = Vec::with_capacity(3 * 2 * OFFLINE_HALF as usize);
+        for p in 1..OFFLINE_OVERSAMPLE {
+            let fraction = p as f64 / OFFLINE_OVERSAMPLE as f64;
+            for k in -OFFLINE_HALF + 1..=OFFLINE_HALF {
+                let d = fraction - k as f64;
+                let r = d / OFFLINE_HALF as f64;
+                let window = bessel_i0(BETA * (1.0 - r * r).max(0.0).sqrt()) / norm;
+                let a = std::f64::consts::PI * d;
+                kernel.push(a.sin() / a * window);
+            }
+        }
+        kernel
+    })
+}
+
+/// The estimate of the limiter's own streaming detector over a whole mono signal (silent outside
+/// its ends), for its tests.
+#[doc(hidden)]
+pub fn detector_true_peak(signal: &[f32]) -> f32 {
     let coef = true_peak_kernel();
     let mut hist = [0.0_f32; TP_STATE_LEN];
     let mut peak = 0.0_f32;

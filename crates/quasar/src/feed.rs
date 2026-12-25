@@ -47,7 +47,7 @@ pub(crate) struct Wanted {
     /// One of them goes on: its bus is not paused.
     pub goes: bool,
     /// The channels that are heard, a bit each.
-    pub channels: u32,
+    pub channels: u64,
     /// One of them was heard in the last block.
     pub was_heard: bool,
     pub pitch: f32,
@@ -197,8 +197,8 @@ pub(crate) struct Tap {
     channel: Option<u32>,
     /// What it takes of the feed's channels, a bit each, and what it still
     /// did when it chose others.
-    takes: u32,
-    took: u32,
+    takes: u64,
+    took: u64,
 }
 
 impl Tap {
@@ -222,7 +222,7 @@ impl Tap {
 
     /// Take `channel` of `feed` (all of it at 0) from now on. The channels it
     /// then needs, a bit each: those it fades out too.
-    pub(crate) fn choose(&mut self, feed: &Feed, channel: u32) -> u32 {
+    pub(crate) fn choose(&mut self, feed: &Feed, channel: u32) -> u64 {
         if self.channel != Some(channel) {
             self.channel = Some(channel);
             self.takes = 0;
@@ -274,4 +274,4 @@ impl Tap {
 
 const _: () = assert!(BLOCK == quasar_dsp::audio_buffer::DEFAULT_BLOCK_SIZE);
 const _: () = assert!(MAX_AUDIO_CHANNELS <= quasar_dsp::patch_bay::MAX_PULLS_PER_OUTPUT);
-const _: () = assert!(MAX_AUDIO_CHANNELS <= u32::BITS as usize);
+const _: () = assert!(MAX_AUDIO_CHANNELS <= u64::BITS as usize);

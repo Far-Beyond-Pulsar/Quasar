@@ -7,6 +7,7 @@ use quasar_audio::{
     Air, BLOCK, Bus, BusControl, Clip, Desk, Mixer, MixerHandle, Output, Placed, RATE, Sound,
     Stage, Start, Surround, Voice, VoiceControl,
 };
+use quasar_dsp::{ChannelRemap, DeviceChannelOrder};
 
 const LEFT: usize = 0;
 const RIGHT: usize = 1;
@@ -319,4 +320,62 @@ fn a_device_with_other_channels_has_two_speakers() {
         assert_eq!(Stage::of_channels(channels), Stage::Speakers);
     }
     assert_eq!(Stage::of_channels(6), Stage::Surround(Surround::Six));
+}
+
+#[test]
+fn a_spread_sound_comes_from_all_around_and_is_as_loud() {
+    let (mut mixer, handle) = mixer(Surround::Eight);
+    let control = play(&handle, &tone(0.2), at(30.0, 0.0));
+    hear(&mut mixer, 8);
+    let point = levels(&mut mixer);
+    let playing = |levels: &[f32]| levels.iter().filter(|level| **level > 0.03).count();
+    assert_eq!(playing(&point), 1, "{point:?}");
+
+    control.set_spread(1.0);
+    hear(&mut mixer, 8);
+    let wide = levels(&mut mixer);
+    assert_eq!(playing(&wide), 7, "all but the bass: {wide:?}");
+    assert!(wide[BASS] < 1e-4, "{wide:?}");
+    let ratio = power(&wide) / power(&point);
+    assert!((ratio - 1.0).abs() < 0.02, "{ratio}: {wide:?}");
+}
+
+#[test]
+fn a_device_with_another_order_gets_each_speaker_on_its_channel() {
+    let (mut mixer, handle) = mixer(Surround::Six);
+    play(&handle, &tone(0.5), at(0.0, 0.0));
+    let mut output = Output::new(RATE, 6);
+    assert!(!output.set_order(ChannelRemap::new(DeviceChannelOrder::Alsa, 8).unwrap()));
+    assert!(output.set_order(ChannelRemap::new(DeviceChannelOrder::Alsa, 6).unwrap()));
+    let mut heard = vec![0.0; 6 * 4 * BLOCK];
+    output.fill(&mut mixer, &mut heard);
+    let peak = |channel: usize| {
+        let samples = heard.iter().skip(channel).step_by(6);
+        samples.fold(0.0f32, |most, s| most.max(s.abs()))
+    };
+    // ALSA has the centre fifth.
+    assert!(peak(4) > 0.1);
+    assert!([0, 1, 2, 3, 5].iter().all(|&channel| peak(channel) < 0.01));
+}
+
+#[test]
+fn the_latency_told_is_when_a_started_sound_is_heard() {
+    for rate in [RATE, 44_100, 96_000] {
+        let (mut mixer, handle) = Mixer::new(8);
+        let mut output = Output::new(rate, 2);
+        // Leave the output part way through a block.
+        output.fill(&mut mixer, &mut vec![0.0; 2 * 100]);
+        let told = output.latency(&mixer).as_secs_f64() * f64::from(rate);
+        play(&handle, &vec![0.25; RATE as usize], at(90.0, 0.0));
+        let mut heard = vec![0.0f32; 2 * 4000];
+        output.fill(&mut mixer, &mut heard);
+        let right: Vec<f32> = heard.iter().skip(1).step_by(2).copied().collect();
+        let level = right[3000].abs();
+        assert!(level > 0.05, "{rate}: {level}");
+        let onset = right.iter().position(|s| s.abs() > 0.5 * level).unwrap();
+        assert!(
+            (onset as f64 - told).abs() <= 2.0,
+            "{rate}: onset {onset}, told {told}"
+        );
+    }
 }
