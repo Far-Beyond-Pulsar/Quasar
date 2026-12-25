@@ -3,8 +3,8 @@
 mod common;
 
 use common::{Chance, FRAME_MS, MS, deepest_hole, loudness, packets, play, vowel};
-use quasar_audio::Live;
-use quasar_voice::{MOST_BYTES, Opens, hearing};
+use quasar_audio::{Live, RATE};
+use quasar_voice::{FRAME, MOST_BYTES, Opens, Talker, hearing};
 
 /// How much later `heard` is than `said`, in ms, by where they are most alike
 /// around `at`.
@@ -169,6 +169,26 @@ fn a_player_who_comes_back_and_one_who_walks_up_are_heard_at_once() {
         }
     }
     assert!(loud > 0.5 * loudness(&said), "{loud}");
+}
+
+/// They plug in a headset after 3 seconds, which takes them another.
+#[test]
+fn a_player_with_another_microphone_goes_on_talking() {
+    let said = vowel(2_000);
+    let mut sent = packets(&said, Opens::Always);
+    let mut other = Talker::new(RATE);
+    other.set_opens(Opens::Always);
+    other.set_clean(common::AS_IT_IS);
+    other.go_on_at((3_000 / FRAME_MS) as u32);
+    for (at, piece) in said.chunks(FRAME).enumerate() {
+        other.say(piece, |packet| {
+            sent.push((3_000 * MS + (at + 1) * FRAME, packet.to_vec()));
+        });
+    }
+    let heard = play(sent, 4_900, |_, _, _| {});
+    let after = &heard[3_100 * MS..4_800 * MS];
+    assert!(loudness(after) > 0.9 * loudness(&said));
+    assert!(deepest_hole(after) > 0.5, "{}", deepest_hole(after));
 }
 
 #[test]

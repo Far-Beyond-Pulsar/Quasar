@@ -140,6 +140,20 @@ impl Talker {
         }
     }
 
+    /// The number of its next packet: there is one for each 20 ms, sent or
+    /// not.
+    pub fn number(&self) -> u32 {
+        self.number
+    }
+
+    /// Go on for another talker, because another microphone is used: the next
+    /// 20 ms are those with `number`, by the same clock as the other's. Who
+    /// hears them takes smaller numbers than before for packets that are late.
+    pub fn go_on_at(&mut self, number: u32) {
+        self.number = number.max(BEFORE as u32);
+        self.unsent = 0;
+    }
+
     pub fn set_clean(&mut self, clean: Clean) {
         if self.clean != clean {
             self.clean = clean;
