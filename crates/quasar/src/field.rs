@@ -5,6 +5,7 @@
 use quasar_dsp::ambisonics::{AmbisonicRotator, MAX_CHANNELS, MAX_ORDER, channels};
 
 use crate::BLOCK;
+use crate::head::SPEAKERS;
 use crate::stage::{MOST_SPEAKERS, PAST};
 
 /// A matrix that turns nothing.
@@ -21,8 +22,21 @@ pub(crate) struct Field {
     pub channels: Vec<[f32; BLOCK]>,
     /// What the block is for each speaker it is decoded to.
     pub speakers: Box<[[f32; BLOCK]; MOST_SPEAKERS]>,
-    /// The end of each speaker's last block, for the ear that gets it later.
-    pub past: Box<[[f32; PAST]; MOST_SPEAKERS]>,
+    /// What each speaker around the head keeps from block to block.
+    pub ears: Box<[Kept; SPEAKERS]>,
+}
+
+/// What a speaker around the head keeps of its last block, for the ears that
+/// get it later.
+#[derive(Clone, Copy)]
+pub(crate) struct Kept {
+    /// The end of what was below and above the split.
+    pub low: [f32; PAST],
+    pub high: [f32; PAST],
+    /// The two poles of the split's low-pass.
+    pub poles: [f32; 2],
+    /// The low-pass of what is turned up at the top.
+    pub top: f32,
 }
 
 impl Field {
@@ -37,7 +51,14 @@ impl Field {
             begun: false,
             channels: vec![[0.0; BLOCK]; count],
             speakers: Box::new([[0.0; BLOCK]; MOST_SPEAKERS]),
-            past: Box::new([[0.0; PAST]; MOST_SPEAKERS]),
+            ears: Box::new(
+                [Kept {
+                    low: [0.0; PAST],
+                    high: [0.0; PAST],
+                    poles: [0.0; 2],
+                    top: 0.0,
+                }; SPEAKERS],
+            ),
         })
     }
 

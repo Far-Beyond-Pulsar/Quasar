@@ -1,10 +1,11 @@
 //! Ambisonic sounds ([`Voice::ambisonic`]) on speakers and headphones.
 
+use std::io::Cursor;
 use std::sync::Arc;
 
 use quasar_audio::{
-    Clip, CustomLayout, Mixer, MixerHandle, Placed, RATE, Sound, Stage, Start, Surround, Voice,
-    VoiceControl,
+    Clip, CustomLayout, Mixer, MixerHandle, Placed, RATE, Sound, SoundReader, Stage, Start,
+    StreamStep, Surround, Voice, VoiceControl, stream,
 };
 use quasar_dsp::ambisonics::{channels, encode_direction};
 
@@ -125,6 +126,72 @@ fn what_is_ahead_is_the_same_in_both_ears() {
     }
 }
 
+/// A 16-bit WAV file of the signals.
+fn wav(signals: &[Vec<f32>]) -> Vec<u8> {
+    let channels = signals.len() as u16;
+    let bytes = (signals[0].len() * signals.len() * 2) as u32;
+    let mut file = Vec::new();
+    file.extend(b"RIFF");
+    file.extend((36 + bytes).to_le_bytes());
+    file.extend(b"WAVEfmt ");
+    file.extend(16u32.to_le_bytes());
+    file.extend(1u16.to_le_bytes());
+    file.extend(channels.to_le_bytes());
+    file.extend(RATE.to_le_bytes());
+    file.extend((RATE * u32::from(channels) * 2).to_le_bytes());
+    file.extend((channels * 2).to_le_bytes());
+    file.extend(16u16.to_le_bytes());
+    file.extend(b"data");
+    file.extend(bytes.to_le_bytes());
+    for frame in 0..signals[0].len() {
+        for signal in signals {
+            file.extend(((signal[frame] * 32767.0) as i16).to_le_bytes());
+        }
+    }
+    file
+}
+
+#[test]
+fn a_stream_that_is_not_open_yet_is_given_back_and_plays_once_fed() {
+    let mut gains = vec![0.0; channels(1)];
+    encode_direction(1, LEFT, &mut gains);
+    let signals: Vec<Vec<f32>> = gains
+        .iter()
+        .map(|gain| {
+            (0..RATE)
+                .map(|i| (i as f32 * 0.05).sin() * gain * 0.25)
+                .collect()
+        })
+        .collect();
+    let file = wav(&signals);
+    let (reader, mut feeder) = stream(true, move || {
+        SoundReader::open(Cursor::new(file.clone()), Some("wav"))
+    });
+    let control = VoiceControl::new(Placed::centred(1.0), 1.0, 1.0);
+    let start = Start {
+        looping: true,
+        from: 0.5,
+        ..Start::default()
+    };
+    let sound = Sound::Stream(reader);
+    assert_eq!(sound.channels(), None);
+    let sound = *Voice::ambisonic(Arc::clone(&control), sound, start)
+        .err()
+        .expect("nobody knows its channels yet");
+
+    assert_eq!(feeder.feed(), Ok(StreamStep::Fed));
+    assert_eq!(sound.channels(), Some(4));
+    let voice = Voice::ambisonic(Arc::clone(&control), sound, start).expect("a first order");
+    let (mut mixer, handle) = mixer(Stage::Headphones);
+    assert!(handle.play(voice));
+    for _ in 0..16 {
+        while feeder.feed().expect("it is in memory") == StreamStep::Fed {}
+        mixer.block();
+    }
+    let [left, right] = powers(&mut mixer, Stage::Headphones);
+    assert!(left > 0.01 && left > right, "{left} {right}");
+}
+
 #[test]
 fn only_whole_orders_are_taken() {
     for count in [1, 2, 3, 5, 8, 25, 26] {
@@ -132,6 +199,6 @@ fn only_whole_orders_are_taken() {
         let sound = Sound::Clip(Arc::new(Clip::new(&signals)));
         let control = VoiceControl::new(Placed::centred(1.0), 1.0, 1.0);
         let voice = Voice::ambisonic(control, sound, Start::default());
-        assert_eq!(voice.is_some(), count == 25, "{count}");
+        assert_eq!(voice.is_ok(), count == 25, "{count}");
     }
 }

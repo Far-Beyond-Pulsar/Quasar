@@ -52,12 +52,13 @@ impl Piece {
     }
 }
 
-/// Not known yet, for a length or a channel count.
+/// Not known yet, for a length.
 const UNKNOWN: u64 = u64::MAX;
 
 struct Shared {
     /// Frames of the sound (a loop's, once round).
     length: AtomicU64,
+    /// 0 until the file has been opened.
     channels: AtomicU32,
     /// Where the current run starts.
     from: AtomicU64,
@@ -75,7 +76,7 @@ pub fn stream(
 ) -> (StreamReader, StreamFeeder) {
     let shared = Arc::new(Shared {
         length: AtomicU64::new(UNKNOWN),
-        channels: AtomicU32::new(1),
+        channels: AtomicU32::new(0),
         from: AtomicU64::new(0),
         run: AtomicU32::new(0),
         closed: AtomicBool::new(false),
@@ -120,8 +121,9 @@ impl StreamReader {
         (length != UNKNOWN).then_some(length)
     }
 
+    /// 0 while the file has yet to be opened.
     pub(crate) fn channels(&self) -> usize {
-        self.shared.channels.load(Ordering::Relaxed) as usize
+        self.shared.channels.load(Ordering::Acquire) as usize
     }
 
     fn suspended(&self) -> bool {
@@ -330,7 +332,7 @@ impl StreamFeeder {
         let info = reader.info();
         self.shared
             .channels
-            .store(info.channels.max(1) as u32, Ordering::Relaxed);
+            .store(info.channels.max(1) as u32, Ordering::Release);
         if let Some(frames) = info.frames {
             self.shared.length.store(frames.max(1), Ordering::Release);
         }
