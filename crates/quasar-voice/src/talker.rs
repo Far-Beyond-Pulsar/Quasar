@@ -192,13 +192,17 @@ impl Talker {
     /// fill.
     pub fn say(&mut self, sound: &[f32], mut send: impl FnMut(&[u8])) {
         let mut rest = sound;
-        while !rest.is_empty() {
+        // The resampler takes more at once than it gives: go on until it has
+        // no more to give.
+        let mut is_full = false;
+        while !rest.is_empty() || is_full {
             let start = self.near.len();
             self.near.resize(start + FRAME, 0.0);
             let done = self
                 .resampler
                 .process(&[rest], &mut [&mut self.near[start..]]);
             self.near.truncate(start + done.produced);
+            is_full = done.produced == FRAME;
             rest = &rest[done.consumed..];
             let mut pieces = std::mem::take(&mut self.near);
             for piece in pieces.as_chunks::<HALF>().0 {

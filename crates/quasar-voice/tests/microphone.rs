@@ -133,3 +133,16 @@ fn a_microphone_of_any_rate_is_heard_at_its_pitch() {
         assert!((0.18..0.24).contains(&loud), "{rate}: {loud}");
     }
 }
+
+#[test]
+fn what_a_device_gives_at_once_is_all_said() {
+    let sound = vowel(1_000);
+    for pieces in [240, 960, 5_000, sound.len()] {
+        let mut talker = Talker::new(RATE);
+        let first = talker.number();
+        for piece in sound.chunks(pieces) {
+            talker.say(piece, |_| {});
+        }
+        assert_eq!(talker.number() - first, 50, "{pieces} at once");
+    }
+}

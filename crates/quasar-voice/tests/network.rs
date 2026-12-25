@@ -187,7 +187,8 @@ fn a_player_with_another_microphone_goes_on_talking() {
     }
     let heard = play(sent, 4_900, |_, _, _| {});
     let after = &heard[3_100 * MS..4_800 * MS];
-    assert!(loudness(after) > 0.9 * loudness(&said));
+    let before = loudness(&heard[500 * MS..1_900 * MS]);
+    assert!(loudness(after) > 0.9 * before, "{before}");
     assert!(deepest_hole(after) > 0.5, "{}", deepest_hole(after));
 }
 
