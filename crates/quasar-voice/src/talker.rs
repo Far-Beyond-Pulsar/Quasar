@@ -304,8 +304,10 @@ fn config(clean: Clean) -> Config {
     Config {
         high_pass_filter: Some(HighPassFilter::default()),
         echo_canceller: clean.echo.then(EchoCanceller::default),
+        // One step more takes a little more of a loud fan, and much of a voice
+        // that is soft or breathy.
         noise_suppression: clean.noise.then(|| NoiseSuppression {
-            level: NoiseSuppressionLevel::High,
+            level: NoiseSuppressionLevel::Moderate,
             ..NoiseSuppression::default()
         }),
         gain_controller2: clean.loudness.then(|| GainController2 {
